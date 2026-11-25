@@ -1,0 +1,14 @@
+tenants:
+  - csnet
+  - grab
+  - landlord
+networks:
+  overlay:
+    csnet: 192.168.0.0/16
+    grab: 192.168.0.0/16
+    landlord: 172.16.0.0/16
+  underlay: 10.0.0.0/8
+devices:
+  
+connections:
+acls:

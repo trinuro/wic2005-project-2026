@@ -1,0 +1,42 @@
+underlay: 10.0.0.0/8
+tenants:
+  - name: csnet
+    address: 192.168.0.0/8
+    hosts:
+      - name: PC1
+        address: 192.168.0.1/24
+      - name: PC2
+        address: 192.168.0.2/24
+      - name: PC3
+        address: 192.168.0.3/24
+  - name: grab
+    address: 192.168.0.0/8
+    hosts:
+      - name: PC1
+        address: 192.168.0.1/24
+  - name: building
+    address: 192.168.0.0/8
+    hosts:
+      - name: CAM1
+        address: 192.168.0.1/24
+devices:
+  - name: S1
+    type: bridge
+  - name: S2
+    type: bridge
+  - name: S3
+    type: bridge
+  - name: S4
+    type: bridge 
+connections:
+  - [csnet-PC1, S1]
+  - [S0, S2]
+  - [S1, S3]
+  - [S1, S4]
+  - [S2, S3]
+  - [S2, S4]
+  - [S3, S4]
+acls:
+  - src: csnet-PC1
+    dst: csnet-PC3
+    action: block
