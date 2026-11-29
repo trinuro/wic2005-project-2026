@@ -6,6 +6,8 @@ import docker
 import ipaddress
 import traceback
 import asyncio
+import itertools
+from typing import Iterator, Tuple, Union
 
 hosts = []
 client = None
@@ -150,16 +152,56 @@ def _configure_bridge():
 
             print(f"[+] Created bridge {ifname} for tenant {tenant} in switch {switch.name}")
 
+NetworkType = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
+
+def partition_network(
+    cidr_network: Union[str, NetworkType],
+    reserved_prefix: int,
+    remaining_prefix: int,
+) -> Tuple[NetworkType, Iterator[NetworkType]]:
+    """
+    Reserves the first subnet of size `reserved_prefix` from `cidr_network`,
+    and yields the rest of the network divided into subnets of `remaining_prefix`.
+
+    :param cidr_network: Base network (e.g. "10.0.0.0/8" or an ipaddress object).
+    :param reserved_prefix: Prefix length of the reserved block (e.g. 24).
+    :param remaining_prefix: Prefix length of the remaining subnets (e.g. 30).
+    :return: A tuple of (reserved_network, remaining_subnets_iterator).
+    """
+    # Normalize input into an IPv4Network or IPv6Network object
+    if isinstance(cidr_network, str):
+        network = ipaddress.ip_network(cidr_network)
+    else:
+        network = cidr_network
+
+    # Validation
+    if not (network.prefixlen <= reserved_prefix <= remaining_prefix <= network.max_prefixlen):
+        raise ValueError(
+            f"Prefix lengths must satisfy: "
+            f"base ({network.prefixlen}) <= reserved ({reserved_prefix}) "
+            f"<= remaining ({remaining_prefix}) <= max ({network.max_prefixlen})"
+        )
+
+    # 1. Get the first reserved subnet
+    reserved_net = next(network.subnets(new_prefix=reserved_prefix))
+
+    # 2. Calculate how many remaining-sized subnets fit inside the reserved block
+    subnets_to_skip = 2 ** (remaining_prefix - reserved_prefix)
+
+    # 3. Create lazy generator for all subnets and skip the reserved space
+    all_subnets = network.subnets(new_prefix=remaining_prefix)
+    remaining_subnets = itertools.islice(all_subnets, subnets_to_skip, None)
+
+    return reserved_net, remaining_subnets
+
+
 def _configure_s2s_veth(connections, previous_veth_index: int = 0):
     global ipr_host, config
 
-    underlay_address = ipaddress.ip_network(config["underlay"]["address"])
-    subnet_addr_24bit = list(underlay_address.subnets(new_prefix=24))
+    underlay_address = config["underlay"]["address"]
     prefixlen = 30
     # first /24 is for core network
-    p2p_links = []
-    for subnet in subnet_addr_24bit[1:]:
-        p2p_links += list(underlay_address.subnets(new_prefix=prefixlen))
+    _, p2p_links = partition_network(underlay_address, 25, 30)
     config.setdefault("connections-detailed", [])
     next_veth_index = previous_veth_index
 
@@ -195,7 +237,7 @@ def _configure_s2s_veth(connections, previous_veth_index: int = 0):
         new_name_src = ipr_src.get_links(ifname=src_veth_name)[0]
         new_name_dst = ipr_dst.get_links(ifname=dst_veth_name)[0]
        
-        network_address = p2p_links[index]
+        network_address = next(p2p_links)
         ipr_src.addr('add', index=new_name_src, address=str(network_address[1]), mask = prefixlen )
         ipr_src.link('set', index=new_name_src["index"], state='up')
         
@@ -219,10 +261,12 @@ def _configure_s2s_veth(connections, previous_veth_index: int = 0):
 
 def _configure_dummy():
     global config, client
-    switch_list = [d["name"] for d in config["underlay"]["devices"]]
+    #switch_list = [d["name"] for d in config["underlay"]["devices"]]
     underlay_address = ipaddress.ip_network(config["underlay"]["address"])
-    loopback_subnet = list(underlay_address.subnets(new_prefix=24))[0]
-    for index, switch in enumerate(switch_list):
+    loopback_subnet = list(underlay_address.subnets(new_prefix=23))[0]
+    #for index, switch in enumerate(switch_list):
+    for index, device in enumerate(config["underlay"]["devices"]):
+         switch = device["name"]
          loopback_ip = str(loopback_subnet[index+1])
          pid = client.containers.get(switch).attrs["State"]["Pid"]
          ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
@@ -234,7 +278,11 @@ def _configure_dummy():
          ipr.addr('add', index=dummy_int, address=str(loopback_ip), mask = 32)
          # Enable interface
          ipr.link('set', index=dummy_int, state='up')
+         
+         device["dummy_address"] = f"{str(loopback_ip)}/32"
+
          print(f"[+] Allocated {loopback_ip} to dummy int of {switch}")
+
         
 
 def _configure_h2s_veth(connections: list, previous_veth_index:int =0):
@@ -349,34 +397,28 @@ def _configure_vxlan():
     for device in devices:
         switch = device["name"]
         pid = client.containers.get(switch).attrs["State"]["Pid"]
+        dummy_address = device["dummy_address"]
         for tenant in tenants:
             ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
-            #ifname = f"vxlan_{tenant}_{switch}"
-            #print(ifname, device["interfaces"])
-            for i in device["interfaces"]:
-                name = i["name"]
-                ip_address = i["address"]
-                #print(f"Int name: {name}")
-                ifname = f"vxl_{tenant}{name}"
-                interface = ipr.link_lookup(ifname=name)
+            
+            ifname = f"vxl_{tenant}{switch}"
+            #print(ifname, interface, ip_address, tenant_vni[tenant])
+            vxlan_int = ipr.link_lookup(ifname=f"{switch}-d0")[0]
+            ipr.link("add",ifname=ifname, kind="vxlan", vxlan_link=vxlan_int, vxlan_local=dummy_address.split("/")[0], vxlan_port=4789, vxlan_id=tenant_vni[tenant])
+            (vxlan_int  ,) = ipr.poll(ipr.link, 'dump', timeout=5, ifname=ifname)
+            br_int = ipr.link_lookup(ifname=f"br_{tenant}_{switch}")[0]
+            ipr.link("set", index= vxlan_int["index"], master=br_int)
+            ipr.link('set', index=vxlan_int["index"], state='up')
+            print(f"[+] Created VXLAN tunnel {ifname}")
 
-                print(ifname, interface, ip_address, tenant_vni[tenant])
-                ipr.link("add",ifname=ifname, kind="vxlan", vxlan_link=interface, vxlan_local=ip_address.split("/")[0], vxlan_port=4789, vxlan_id=tenant_vni[tenant])
-                (vxlan_int  ,) = ipr.poll(ipr.link, 'dump', timeout=5, ifname=ifname)
-                br_int = ipr.link_lookup(ifname=f"br_{tenant}_{switch}")[0]
-                ipr.link("set", index= vxlan_int["index"], master=br_int)
-                ipr.link('set', index=vxlan_int["index"], state='up')
-                print(f"[+] Created VXLAN tunnel {ifname}")
-                
-                # add broadcast "route"
-                network = ipaddress.ip_network(ip_address,strict=False)
-                usable_address = [str(ip) for ip in network.hosts()]
-                #print(usable_address)
-                for address in usable_address:
-                    if address != ip_address.split("/")[0]:
-                        #print(address)
-                        ipr.fdb("add", ifindex=vxlan_int, lladdr="00:00:00:00:00:00", dst=address, port=4789, tenant_vni=tenant_vni[tenant])
-                        print(f"[+] Created new fdb entry on {switch} to {address}")
+            for peer_device in devices:
+                if peer_device == device:
+                    continue
+                target_address = peer_device["dummy_address"]
+                ipr.fdb("add", ifindex=vxlan_int, lladdr="00:00:00:00:00:00", dst=target_address.split("/")[0], port=4789, tenant_vni=tenant_vni[tenant])
+                print(f"[+] Created new fdb entry on {switch} to {target_address}")
+
+
 
 async def _shutdown_single(host):
     name = host.name
