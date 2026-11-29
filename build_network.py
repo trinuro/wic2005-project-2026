@@ -5,12 +5,13 @@ import subprocess
 import docker
 import ipaddress
 import traceback
+import asyncio
 
 hosts = []
 client = None
 docker_containers = []
 ipr_host = None
-underlay_address = ipaddress.ip_network("10.0.0.0/8")
+config = None
 
 def read_config():
     configuration_dir = "config"
@@ -23,44 +24,148 @@ def read_config():
     except Exception as e:
         print("[!]", str(e))
         return
+    
+
+    config["docker_containers"] = []
+    verify(config)
     return config
 
+def verify(config: dict):
+    # check connections is correct
+    _verify_connections(config)
+
+def _verify_connections(config):
+    connections = config["connections"]
+    h2s_cons = connections["host-to-switch"]
+    s2s_cons = connections["switch-to-switch"]
+    switches = [device["name"] for device in config["underlay"]["devices"] if device["type"] == "bridge"]
+    hosts = []
+    for tenant in config["tenants"]:
+        for host in tenant["hosts"]:
+            hosts.append(host["name"])
+    # each switch needs to be connected to at least 2 switches (if #switches > 2)
+    no_of_cons = {}
+    for switch in switches:
+        no_of_cons[switch] = 0
+
+    if(len(switches) > 2):
+        for con in s2s_cons:
+            for device in con:
+                try:
+                    no_of_cons[device] += 1
+                except KeyError:
+                    print(f"[!] Device is not defined in underlay->devices!")
+                    raise Exception
+                #print(no_of_cons)
+        # make sure all cons > 1
+        flag = []
+        for device, frequency in no_of_cons.items():
+            if(frequency < 2):
+                flag.append(device)
+        if len(flag) > 0:
+            print(f"{", ".join(flag)} has no backup path or is not connected to any switches!")
+            raise Exception
+    elif(len(switches)==2):
+        pass
+    # each host must be connected to 1 switch only.
+    #print(hosts)
+    hosts_copy = hosts.copy()
+    for con in h2s_cons:
+        src, dst = con
+        if src in hosts and dst in hosts:
+            print(f"Both devices {con} are hosts! Host cannot connect to hosts!")
+            raise Exception
+        for host in hosts:
+            if host in con:
+                try:
+                    hosts_copy.remove(host)
+                except ValueError:
+                    print(f"{host} is duplicated!")
+                    raise Exception
+    if len(hosts_copy)>0:
+        print(f"Not all hosts have connection. Check!")
+        raise Exception
+
 def init():
-    global client, ipr_host
+    global client, ipr_host, config
     client = docker.from_env()
     ipr_host = pyroute2.IPRoute()
+    config = read_config()
 
 def setup():
-    global hosts, client, docker_containers
-    hosts = ["red1", "red2"]
-    for host in hosts:
+    global client, config
+
+    container_names = []
+    for d in config["underlay"]["devices"]:
+        container_names.append((d["type"], d["name"]))
+    
+    for d in config["tenants"]:
+        for h in d["hosts"]:
+            container_names.append(("host", h["name"]))
+    #print(container_names)
+    config["container_names"] = container_names
+
+    for host_type, host in container_names:
         #output = subprocess.run(["docker", "run", "--network=none", "--name", host, "-dit", "alpine:latest"], capture_output=True, text=True)
         try:
-            container = client.containers.run("alpine:latest", network="none", name=host, detach=True, tty=True, remove=True)
+            if host_type in ("switch", "bridge"):
+                container = client.containers.run("alpine:latest", network="none", sysctls={"net.ipv4.ip_forward":1}, name=host, detach=True, tty=True, remove=True)
+            elif host_type in "host":
+                container = client.containers.run("alpine:latest", network="none", name=host, detach=True, tty=True, remove=True)
+            else:
+                print(f"[!] {host_type} not defined!")
+                return
         except docker.errors.ContainerError:
             print("[!] Container returned with an error! ", str(e))
             return
         except docker.errors.ImageNotFound:
             print(f"[!] Image not found. {str(e)}")
             return
-        except docker.errors.APIError:
+        except docker.errors.APIError as e:
             print(f"[!] Docker API error. Are you running as root? {str(e)}")
             return
-        docker_containers.append(container)
+        config["docker_containers"].append(container)
 
         container_id = container.id
         print("[+] Built", host, ", ID:", container_id[:8])
 
-def get_ns(PID: int):
-    ns = pyroute2.NetNS(f"/proc/{PID}/ns/net") # get namespace net
-    a = ns.get_links()
-    print(a)
+def _configure_bridge():
+    global config
+    tenants = [t["name"] for t in config["tenants"]]
+    #print(tenants)
+    
+    try:
+        switches = [client.containers.get(d["name"]) for d in config["underlay"]["devices"]]
+    except docker.errors.APIError as e:
+        print(f"[!] Docker API error. Are you running as root? {str(e)}")
+    for switch in switches:
+        for tenant in tenants:
+            pid = switch.attrs["State"]["Pid"]
+            ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
+            ifname = f"br_{tenant}_{switch.name}"
+            ipr.link("add", ifname=ifname, kind="bridge")
 
-def configure_veth():
-    global ipr_host, connections, hosts, underlay_address
-    connections = [["red1", "red2"]]
-    for index, c in enumerate(connections):
+            (br_int,) = ipr.poll(ipr.link, 'dump', timeout=5, ifname=ifname)
+            ipr.link('set', index=br_int["index"], state='up')
+
+            print(f"[+] Created bridge {ifname} for tenant {tenant} in switch {switch.name}")
+
+def _configure_s2s_veth(connections, previous_veth_index: int = 0):
+    global ipr_host, config
+
+    underlay_address = ipaddress.ip_network(config["underlay"]["address"])
+    subnet_addr_24bit = list(underlay_address.subnets(new_prefix=24))
+    prefixlen = 30
+    # first /24 is for core network
+    p2p_links = []
+    for subnet in subnet_addr_24bit[1:]:
+        p2p_links += list(underlay_address.subnets(new_prefix=prefixlen))
+    config.setdefault("connections-detailed", [])
+    next_veth_index = previous_veth_index
+
+    for i, c in enumerate(connections):
         src, dst = c
+        index = previous_veth_index + i
         src_veth_name = f"v{index}-{src}"
         dst_veth_name = f"v{index}-{dst}"
         ipr_host.link("add", ifname=src_veth_name, kind="veth", peer=dst_veth_name)
@@ -87,44 +192,242 @@ def configure_veth():
         ipr_src = pyroute2.IPRoute(netns=f"/proc/{src_pid}/ns/net")
         ipr_dst = pyroute2.IPRoute(netns=f"/proc/{dst_pid}/ns/net")
         
-        new_name_src = ipr_src.get_links(ifname=src_veth_name)
-        new_name_dst = ipr_dst.get_links(ifname=dst_veth_name)
+        new_name_src = ipr_src.get_links(ifname=src_veth_name)[0]
+        new_name_dst = ipr_dst.get_links(ifname=dst_veth_name)[0]
+       
+        network_address = p2p_links[index]
+        ipr_src.addr('add', index=new_name_src, address=str(network_address[1]), mask = prefixlen )
+        ipr_src.link('set', index=new_name_src["index"], state='up')
         
-        ipr_src.addr('add', index=new_name_src, address=str(underlay_address[1]), mask = 30 )
-        ipr_src.link('set', index=new_name_src, state='up')
-        
-        ipr_dst.addr('add', index=new_name_dst, address=str(underlay_address[2]), mask = 30 )
-        ipr_dst.link('set', index=new_name_dst, state='up')
-        print(f"[+] Set IP address on each host")
+        ipr_dst.addr('add', index=new_name_dst, address=str(network_address[2]), mask = prefixlen )
+        ipr_dst.link('set', index=new_name_dst["index"], state='up')
 
-def shutdown():
-    global docker_containers
-    for host in docker_containers:
-        #output = subprocess.run(["docker", "stop", host], capture_output=True, text=True)
-        name = host.name
-        try:
-            host.stop()
-        except docker.errors.APIError:
-            print(f"[!] Docker API error. Are you running as root? {str(e)}")
+        devices = config["underlay"]["devices"]
+        for device in devices:
+            if device["name"] == src:
+                device.setdefault("interfaces", [])
+                interfaces = device["interfaces"]
+                interfaces.append({"name": src_veth_name, "address": f"{str(network_address[1])}/{prefixlen}"})
+            elif device["name"] == dst:
+                device.setdefault("interfaces", [])
+                interfaces = device["interfaces"]
+                interfaces.append({"name": dst_veth_name, "address": f"{str(network_address[2])}/{prefixlen}"})
+        print(network_address)
+        print(f"[+] Set IP address on each host")
+        next_veth_index += 1
+    return next_veth_index
+
+def _configure_dummy():
+    global config, client
+    switch_list = [d["name"] for d in config["underlay"]["devices"]]
+    underlay_address = ipaddress.ip_network(config["underlay"]["address"])
+    loopback_subnet = list(underlay_address.subnets(new_prefix=24))[0]
+    for index, switch in enumerate(switch_list):
+         loopback_ip = str(loopback_subnet[index+1])
+         pid = client.containers.get(switch).attrs["State"]["Pid"]
+         ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
+         # Create a dummy interface
+         ifname = f"{switch}-d0"
+         ipr.link("add", ifname=ifname, kind="dummy")
+         (dummy_int, ) = ipr.poll(ipr.link, 'dump', timeout=5, ifname=ifname)
+         # Configure IP address
+         ipr.addr('add', index=dummy_int, address=str(loopback_ip), mask = 32)
+         # Enable interface
+         ipr.link('set', index=dummy_int, state='up')
+         print(f"[+] Allocated {loopback_ip} to dummy int of {switch}")
+        
+
+def _configure_h2s_veth(connections: list, previous_veth_index:int =0):
+    global config, ipr_host, client
+    tenant_hosts = {} # tenant_hosts["name"] = [PC1, PC2 ...]
+    host_ips = {} # host_ips["PC1"] = x.x.x.x
+    switch_list = [d["name"] for d in config["underlay"]["devices"]]
+    host_list = []
+    tenants = config["tenants"]
+    next_veth_index = previous_veth_index
+
+    for tenant in tenants:
+        host_names = []
+        for h in tenant["hosts"]:
+            host_ips[h["name"]] = h["address"]
+            host_names.append(h["name"])
+            host_list.append(h["name"])
+
+        tenant_hosts[tenant["name"]] = host_names
+    #print(tenant_hosts)
+    for i, c in enumerate(connections):
+        src, dst = c
+        index = previous_veth_index + i
+        switch_device = None
+        host_device = None
+
+        # identify which is switch and host
+        if (src in switch_list and dst in switch_list):
+            print(f"[!] {src} and {dst} are switches! Place them in switch-to-switch")
+            return
+        if (src in host_list and dst in host_list):
+            print(f"[!] {src} and {dst} are hosts! Hosts cannot be connected hosts.")
+            return
+        if src in switch_list:
+            switch_device = src
+        elif dst in switch_list:
+            switch_device = dst
+        else:
+            print("[!] Switch not defined in underlay->devices")
             return
 
-        print(f"[+] Removed {name}")
+        if dst in host_list:
+            host_device = dst
+        elif src in host_list:
+            host_device = src
+        else:
+            print("[!] Host not defined in tenants->devices")
+            return
+
+        # Retrieve tenant name
+        tenant_host_belong_to = None
+        for tenant, hosts in tenant_hosts.items():
+            if host_device in hosts:
+                tenant_host_belong_to = tenant
+
+        # create veth pair
+        switch_veth_name = f"v{index}-{switch_device}"
+        host_veth_name = f"v{index}-{host_device}"
+        #print(f"Creating {switch_veth_name} and {host_veth_name}")
+        ipr_host.link("add", ifname=switch_veth_name, kind="veth", peer=host_veth_name)
+        host_veth, switch_veth = ipr_host.poll(ipr_host.link, 'dump', timeout=10, ifname=lambda x:x in (switch_veth_name, host_veth_name))
+        print(f"[+] Created veth pair {switch_veth_name} and {host_veth_name}")
+
+
+        try:
+            switch_pid = client.containers.get(switch_device).attrs["State"]["Pid"]
+            host_pid = client.containers.get(host_device).attrs["State"]["Pid"]
+            #print(src_pid, dst_pid)
+        except docker.errors.NotFound as e:
+            print(f"[!] Docker container is not found! {str(e)}")
+            return
+        except docker.errors.APIError as e:
+            print(f"[!] Docker API error. Are you running as root? {str(e)}")
+
+        # Get access to the namespace
+        ipr_end_host = pyroute2.IPRoute(netns=f"/proc/{host_pid}/ns/net")
+        ipr_switch = pyroute2.IPRoute(netns=f"/proc/{switch_pid}/ns/net")
+
+        # Connect veth to host
+        ipr_host.link('set', index=host_veth['index'], net_ns_fd=f"/proc/{host_pid}/ns/net")
+        # connect veth to br interface in switch
+        ipr_host.link('set', index=switch_veth['index'], net_ns_fd=f"/proc/{switch_pid}/ns/net")
+        new_name_switch_veth = ipr_switch.get_links(ifname=switch_veth_name)[0]
+        br_ifname = f"br_{tenant_host_belong_to}_{switch_device}"
+        #print(br_ifname)
+        bridge_int = ipr_switch.link_lookup(ifname=br_ifname)[0]
+        #print(new_name_switch_veth, type(new_name_switch_veth))
+        ipr_switch.link("set", index=new_name_switch_veth["index"], master=bridge_int)
+
+        # Assign IP address
+        new_name_host_veth = ipr_end_host.get_links(ifname=host_veth_name)[0]
+        ip_address = host_ips[host_device].split("/")[0]
+        mask = int(host_ips[host_device].split("/")[1])
+        ipr_end_host.addr('add', index=new_name_host_veth["index"], address=ip_address , mask =mask )
+
+        # Enable all interfaces
+        ipr_switch.link('set', index=new_name_switch_veth, state='up')
+        ipr_end_host.link('set', index=new_name_host_veth, state='up')
+        next_veth_index += 1
+        print(f"[+] Created link from {host_device} to bridge on {switch_device}")
+    return next_veth_index
+
+def _configure_vxlan():
+    global config, client
+    tenant_vni = {}
+    tenants = []
+    for tenant in config["tenants"]:
+        tenant_vni.setdefault(tenant["name"], tenant["vni"])
+        tenants.append(tenant["name"])
+    devices = config["underlay"]["devices"]
+
+    for device in devices:
+        switch = device["name"]
+        pid = client.containers.get(switch).attrs["State"]["Pid"]
+        for tenant in tenants:
+            ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
+            #ifname = f"vxlan_{tenant}_{switch}"
+            #print(ifname, device["interfaces"])
+            for i in device["interfaces"]:
+                name = i["name"]
+                ip_address = i["address"]
+                #print(f"Int name: {name}")
+                ifname = f"vxl_{tenant}{name}"
+                interface = ipr.link_lookup(ifname=name)
+
+                print(ifname, interface, ip_address, tenant_vni[tenant])
+                ipr.link("add",ifname=ifname, kind="vxlan", vxlan_link=interface, vxlan_local=ip_address.split("/")[0], vxlan_port=4789, vxlan_id=tenant_vni[tenant])
+                (vxlan_int  ,) = ipr.poll(ipr.link, 'dump', timeout=5, ifname=ifname)
+                br_int = ipr.link_lookup(ifname=f"br_{tenant}_{switch}")[0]
+                ipr.link("set", index= vxlan_int["index"], master=br_int)
+                ipr.link('set', index=vxlan_int["index"], state='up')
+                print(f"[+] Created VXLAN tunnel {ifname}")
+                
+                # add broadcast "route"
+                network = ipaddress.ip_network(ip_address,strict=False)
+                usable_address = [str(ip) for ip in network.hosts()]
+                #print(usable_address)
+                for address in usable_address:
+                    if address != ip_address.split("/")[0]:
+                        #print(address)
+                        ipr.fdb("add", ifindex=vxlan_int, lladdr="00:00:00:00:00:00", dst=address, port=4789, tenant_vni=tenant_vni[tenant])
+                        print(f"[+] Created new fdb entry on {switch} to {address}")
+
+async def _shutdown_single(host):
+    name = host.name
+    try:
+        #output = subprocess.run(["docker", "stop", host], capture_output=True, text=True)
+        await asyncio.to_thread(host.stop)
+    except docker.errors.APIError as e:
+        print(f"[!] Docker API error. Are you running as root? {str(e)}")
+        return
+
+    print(f"[+] Removed {name}")
+
+async def _shutdown_all(hosts):
+    tasks = []
+    async with asyncio.TaskGroup() as tg:
+        for host in hosts:
+            task = tg.create_task(_shutdown_single(host))
+            tasks.append(task)
+
+def shutdown():
+    global config
+    if not config:
+        print("[+] Network was not initialized.")
+        return
+    print("[+] Removing containers...")
+    asyncio.run(_shutdown_all(config["docker_containers"]))
 
     print(f"[+] Successfully removed the network")
 
 def main():
-    init()
-    setup()
+    global config
+    
     try:
-        configure_veth()
+        init()
+        setup()
+        _configure_dummy()
+        host_to_switch = config["connections"]["host-to-switch"]
+        switch_to_switch = config["connections"]["switch-to-switch"]
+        _configure_bridge()
+        next_veth_index = _configure_s2s_veth(switch_to_switch)
+        _configure_h2s_veth(host_to_switch, next_veth_index)
+        _configure_vxlan()
         while True:
-            breakme = input("Exit? ")
+            breakme = input("Exit [y/n]? ")
             if breakme == "y" or "yes":
                 break
     except Exception as e:
         traceback.print_exception(e)
     finally:
         shutdown()
+    
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
