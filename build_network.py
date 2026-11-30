@@ -202,7 +202,6 @@ def _configure_s2s_veth(connections, previous_veth_index: int = 0):
     prefixlen = 30
     # first /24 is for core network
     _, p2p_links = partition_network(underlay_address, 25, 30)
-    config.setdefault("connections-detailed", [])
     next_veth_index = previous_veth_index
 
     for i, c in enumerate(connections):
@@ -254,9 +253,15 @@ def _configure_s2s_veth(connections, previous_veth_index: int = 0):
                 device.setdefault("interfaces", [])
                 interfaces = device["interfaces"]
                 interfaces.append({"name": dst_veth_name, "address": f"{str(network_address[2])}/{prefixlen}"})
-        print(network_address)
+        #print(network_address)
         print(f"[+] Set IP address on each host")
         next_veth_index += 1
+    
+        connections = config["connections"]
+        connections.setdefault("s2s_detailed",[])
+        s2s_info = {"src": src, "dst":dst, "src_ip": f"{str(network_address[1])}/{prefixlen}", "dst_ip": f"{str(network_address[2])}/{prefixlen}", "subnet": str(network_address)}
+        connections["s2s_detailed"].append(s2s_info)
+
     return next_veth_index
 
 def _configure_dummy():
@@ -402,9 +407,10 @@ def _configure_vxlan():
             ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
             
             ifname = f"vxl_{tenant}{switch}"
-            #print(ifname, interface, ip_address, tenant_vni[tenant])
-            vxlan_int = ipr.link_lookup(ifname=f"{switch}-d0")[0]
-            ipr.link("add",ifname=ifname, kind="vxlan", vxlan_link=vxlan_int, vxlan_local=dummy_address.split("/")[0], vxlan_port=4789, vxlan_id=tenant_vni[tenant])
+
+            br_int = ipr.link_lookup(ifname=f"{switch}-d0")[0]
+            #print(ifname, br_int, dummy_address, tenant_vni[tenant])
+            ipr.link("add",ifname=ifname, kind="vxlan", vxlan_link=br_int, vxlan_local=dummy_address.split("/")[0], vxlan_port=4789, vxlan_id=tenant_vni[tenant])
             (vxlan_int  ,) = ipr.poll(ipr.link, 'dump', timeout=5, ifname=ifname)
             br_int = ipr.link_lookup(ifname=f"br_{tenant}_{switch}")[0]
             ipr.link("set", index= vxlan_int["index"], master=br_int)
@@ -415,10 +421,52 @@ def _configure_vxlan():
                 if peer_device == device:
                     continue
                 target_address = peer_device["dummy_address"]
-                ipr.fdb("add", ifindex=vxlan_int, lladdr="00:00:00:00:00:00", dst=target_address.split("/")[0], port=4789, tenant_vni=tenant_vni[tenant])
+                #print(vxlan_int, target_address, tenant_vni[tenant])
+                #print(ipr.fdb('dump', lladdr='00:00:00:00:00:00'))
+                ipr.fdb("append", ifindex=vxlan_int, lladdr="00:00:00:00:00:00", dst=target_address.split("/")[0], port=4789, vni=tenant_vni[tenant])
                 print(f"[+] Created new fdb entry on {switch} to {target_address}")
 
+def _append_routes_to_switch():
+    global config, client
 
+    devices_copy = config["underlay"]["devices"].copy()
+    dummy_addresses = [d["dummy_address"] for d in devices_copy]
+    #s2s_connections = config["connections"]["switch-to-switch"]
+    detailed_connections = config["connections"]["s2s_detailed"]
+    # new rule: Network must be FULL MESH for static routes or else it will be too hard to implement. Will research more.
+    for device in devices_copy:
+        current_dummy_address = device["dummy_address"]
+        current_name = device["name"]
+        pid = client.containers.get(current_name).attrs["State"]["Pid"]
+        ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
+
+        for dst_device in devices_copy:
+            dst_ip = dst_device["dummy_address"]
+            name = dst_device["name"]
+
+            if current_dummy_address == dst_ip:
+                continue
+            
+            for conn in detailed_connections: # TODO
+                if conn["src"] != current_name and conn["dst"] != current_name:
+                    continue
+                elif conn["src"] == name:
+                    next_hop_name = name
+                    next_hop_ip = conn["src_ip"]
+                elif conn["dst"] == name:
+                    next_hop_name = name
+                    next_hop_ip = conn["dst_ip"]
+                #print(conn)
+            ipr.route("add", dst=dst_ip, gateway=next_hop_ip.split("/")[0])
+            print(f"[+] Appended route from {current_name} to {dst_ip} via {next_hop_name} ({next_hop_ip})")
+                
+def dump_running_config():
+    global config
+    filename = "config/running_config.txt"
+    with open(filename, "w", encoding="utf-8") as file:
+        file.write(str(config))
+    print(f"[+] Dump running config to {filename}")
+            
 
 async def _shutdown_single(host):
     name = host.name
@@ -461,9 +509,11 @@ def main():
         next_veth_index = _configure_s2s_veth(switch_to_switch)
         _configure_h2s_veth(host_to_switch, next_veth_index)
         _configure_vxlan()
+        _append_routes_to_switch()
+        dump_running_config()
         while True:
             breakme = input("Exit [y/n]? ")
-            if breakme == "y" or "yes":
+            if breakme in ("y", "yes"):
                 break
     except Exception as e:
         traceback.print_exception(e)
