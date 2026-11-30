@@ -1,0 +1,50 @@
+underlay: 
+  address: 10.0.0.0/8
+  devices:
+    - name: S1
+      type: bridge
+    - name: S2
+      type: bridge
+    - name: S3
+      type: bridge
+tenants:
+  - name: csnet
+    vni: 100
+    address: 192.168.0.0/24
+    hosts:
+      - name: csnet-PC1
+        address: 192.168.0.1/24
+      - name: csnet-PC2
+        address: 192.168.0.2/24
+      - name: csnet-PC3
+        address: 192.168.0.3/24
+  - name: grab
+    vni: 101
+    address: 192.168.0.0/24
+    hosts:
+      - name: grab-PC1
+        address: 192.168.0.1/24
+      - name: grab-PC2
+        address: 192.168.0.2/24
+#  - name: building
+#     vni: 102
+#    address: 192.168.0.0/8
+#    hosts:
+#      - name: CAM1
+#        address: 192.168.0.1/24
+connections:
+  host-to-switch:
+    - [csnet-PC1, S1]
+    - [csnet-PC2, S2]
+    - [csnet-PC3, S3]
+    - [grab-PC1, S1]
+    - [grab-PC2, S2]
+
+  switch-to-switch: # Note must be full mesh network for static networks.
+    - [S1, S2]
+    - [S1, S3]
+    - [S3, S2]
+acls:
+  - src: csnet-PC1
+    dst: csnet-PC3
+    action: block

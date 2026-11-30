@@ -1,0 +1,4 @@
+*.swp
+*.sw[a-p]
+.env/
+venv/
