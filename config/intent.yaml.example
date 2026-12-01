@@ -1,5 +1,6 @@
 underlay: 
-  address: 10.0.0.0/8
+  ipv4_address: 10.0.0.0/8
+  ipv6_address: "2001:2616::/48"
   devices:
     - name: S1
       type: bridge
@@ -10,28 +11,34 @@ underlay:
 tenants:
   - name: csnet
     vni: 100
-    address: 192.168.0.0/24
+    ipv4_address: 10.16.0.0/24
+    ipv6_address: "fd00:2616::/64"
     hosts:
       - name: csnet-PC1
-        address: 192.168.0.1/24
+        ipv4_address: 10.16.0.1/24
+        ipv6_address: "fd00:2616::1/64"
       - name: csnet-PC2
-        address: 192.168.0.2/24
+        ipv4_address: 10.16.0.2/24
+        ipv6_address: "fd00:2616::2/64"
       - name: csnet-PC3
-        address: 192.168.0.3/24
+        ipv4_address: 10.16.0.3/24
+        ipv6_address: "fd00:2616::3/64"
   - name: grab
     vni: 101
-    address: 192.168.0.0/24
+    ipv4_address: 10.16.0.0/24
     hosts:
       - name: grab-PC1
-        address: 192.168.0.1/24
+        ipv4_address: 10.16.0.1/24
+        ipv6_address: "fd00:2616::1/64"
       - name: grab-PC2
-        address: 192.168.0.2/24
+        ipv4_address: 10.16.0.2/24
+        ipv6_address: "fd00:2616::2/64"
 #  - name: building
 #     vni: 102
-#    address: 192.168.0.0/8
+#    ipv4_address: 10.16.0.0/8
 #    hosts:
 #      - name: CAM1
-#        address: 192.168.0.1/24
+#        ipv4_address: 10.16.0.1/24
 connections:
   host-to-switch:
     - [csnet-PC1, S1]
