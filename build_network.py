@@ -447,7 +447,7 @@ def _append_routes_to_switch():
             if current_dummy_address == dst_ip:
                 continue
             
-            for conn in detailed_connections: # TODO
+            for conn in detailed_connections:
                 if conn["src"] != current_name and conn["dst"] != current_name:
                     continue
                 elif conn["src"] == name:
