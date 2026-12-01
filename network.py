@@ -8,6 +8,7 @@ import traceback
 import asyncio
 import itertools
 from typing import Iterator, Tuple, Union
+import socket
 
 NetworkType = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 
@@ -142,10 +143,15 @@ class Network:
         
         ipr_host, config, client = self.ipr_host, self.config, self.client
 
-        underlay_address = config["underlay"]["address"]
+        underlay_address = config["underlay"]["ipv4_address"]
         prefixlen = 30
         # first /24 is for core network
         _, p2p_links = partition_network(underlay_address, 25, 30)
+
+        underlay_address_ipv6 = config["underlay"]["ipv6_address"]
+        p2p_ipv6_iterator = ipaddress.ip_network(underlay_address_ipv6).subnets(new_prefix=64)
+        # first subnet is reserved for loopback
+        next(p2p_ipv6_iterator)
         next_veth_index = previous_veth_index
 
         for i, c in enumerate(connections):
@@ -189,12 +195,19 @@ class Network:
             
             new_name_src = ipr_src.get_links(ifname=src_veth_name)[0]
             new_name_dst = ipr_dst.get_links(ifname=dst_veth_name)[0]
-           
-            network_address = next(p2p_links)
+          
+            try:
+                network_address = next(p2p_links)
+                ipv6_net_address = next(p2p_ipv6_iterator)
+            except StopIteration:
+                print(f"[!] Ran out of usable addresses. Network address is not large enough! Underlay addresses are {underlay_address} and {underlay_address_ipv6}")
+                raise Exception
             ipr_src.addr('add', index=new_name_src, address=str(network_address[1]), mask = prefixlen )
+            ipr_src.addr('add', index=new_name_src, address=str(ipv6_net_address[1]), mask = 64, family=socket.AF_INET6)
             ipr_src.link('set', index=new_name_src["index"], state='up')
             
             ipr_dst.addr('add', index=new_name_dst, address=str(network_address[2]), mask = prefixlen )
+            ipr_dst.addr('add', index=new_name_dst, address=str(ipv6_net_address[2]), mask = 64, family=socket.AF_INET6)
             ipr_dst.link('set', index=new_name_dst["index"], state='up')
 
             devices = config["underlay"]["devices"]
@@ -202,18 +215,18 @@ class Network:
                 if device["name"] == src:
                     device.setdefault("interfaces", [])
                     interfaces = device["interfaces"]
-                    interfaces.append({"name": src_veth_name, "address": f"{str(network_address[1])}/{prefixlen}"})
+                    interfaces.append({"name": src_veth_name, "ipv4_address": f"{str(network_address[1])}/{prefixlen}", "ipv6_address": f"{str(ipv6_net_address[1])}/64"})
                 elif device["name"] == dst:
                     device.setdefault("interfaces", [])
                     interfaces = device["interfaces"]
-                    interfaces.append({"name": dst_veth_name, "address": f"{str(network_address[2])}/{prefixlen}"})
+                    interfaces.append({"name": dst_veth_name, "ipv4_address": f"{str(network_address[2])}/{prefixlen}", "ipv6_address": f"{str(ipv6_net_address[2])}/64"})
             #print(network_address)
             print(f"[+] Set IP address on each host")
             next_veth_index += 1
         
             connections = config["connections"]
             connections.setdefault("s2s_detailed",[])
-            s2s_info = {"src": src, "dst":dst, "src_ip": f"{str(network_address[1])}/{prefixlen}", "dst_ip": f"{str(network_address[2])}/{prefixlen}", "subnet": str(network_address)}
+            s2s_info = {"src": src, "dst":dst, "src_int_name": src_veth_name, "dst_int_name": dst_veth_name, "src_ipv4": f"{str(network_address[1])}/{prefixlen}", "dst_ipv4": f"{str(network_address[2])}/{prefixlen}", "subnet_ipv4": str(network_address), "src_ipv6": f"{str(ipv6_net_address[1])}/64", "dst_ipv6": f"{str(ipv6_net_address[2])}/64", "subnet_ipv6": str(ipv6_net_address)}
             connections["s2s_detailed"].append(s2s_info)
 
         return next_veth_index
@@ -221,26 +234,34 @@ class Network:
     def _configure_dummy(self):
         config, client = self.config, self.client
         
-        underlay_address = ipaddress.ip_network(config["underlay"]["address"])
+        underlay_address = ipaddress.ip_network(config["underlay"]["ipv4_address"])
+        underlay_address_ipv6 = config["underlay"]["ipv6_address"]
+        p2p_ipv6_iterator = ipaddress.ip_network(underlay_address_ipv6).subnets(new_prefix=64)
+        
         loopback_subnet = list(underlay_address.subnets(new_prefix=23))[0]
+        loopback_ipv6_subnet = next(p2p_ipv6_iterator)
         
         for index, device in enumerate(config["underlay"]["devices"]):
              switch = device["name"]
              loopback_ip = str(loopback_subnet[index+1])
+             loopback_ipv6 = str(loopback_ipv6_subnet[index+1])
              pid = client.containers.get(switch).attrs["State"]["Pid"]
              ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
+
              # Create a dummy interface
              ifname = f"{switch}-d0"
              ipr.link("add", ifname=ifname, kind="dummy")
              (dummy_int, ) = ipr.poll(ipr.link, 'dump', timeout=5, ifname=ifname)
              # Configure IP address
              ipr.addr('add', index=dummy_int, address=str(loopback_ip), mask = 32)
+             ipr.addr('add', index=dummy_int, address=str(loopback_ipv6), mask = 128)
              # Enable interface
              ipr.link('set', index=dummy_int, state='up')
              
              device["dummy_address"] = f"{str(loopback_ip)}/32"
+             device["dummy_ipv6_address"] = f"{str(loopback_ipv6)}/128"
 
-             print(f"[+] Allocated {loopback_ip} to dummy int of {switch}")
+             print(f"[+] Allocated {loopback_ip} and {loopback_ipv6} to dummy int of {switch}")
 
         
 
@@ -249,6 +270,7 @@ class Network:
         
         tenant_hosts = {} # tenant_hosts["name"] = [PC1, PC2 ...]
         host_ips = {} # host_ips["PC1"] = x.x.x.x
+        host_ipv6 = {}
         switch_list = [d["name"] for d in config["underlay"]["devices"]]
         host_list = []
         tenants = config["tenants"]
@@ -257,7 +279,8 @@ class Network:
         for tenant in tenants:
             host_names = []
             for h in tenant["hosts"]:
-                host_ips[h["name"]] = h["address"]
+                host_ips[h["name"]] = h["ipv4_address"]
+                host_ipv6[h["name"]] = h["ipv6_address"]
                 host_names.append(h["name"])
                 host_list.append(h["name"])
 
@@ -336,7 +359,11 @@ class Network:
             new_name_host_veth = ipr_end_host.get_links(ifname=host_veth_name)[0]
             ip_address = host_ips[host_device].split("/")[0]
             mask = int(host_ips[host_device].split("/")[1])
+            ipv6_address = host_ipv6[host_device].split("/")[0]
+            ipv6_mask = int(host_ipv6[host_device].split("/")[1])
             ipr_end_host.addr('add', index=new_name_host_veth["index"], address=ip_address , mask =mask )
+            ipr_end_host.addr('add', index=new_name_host_veth["index"], address=ipv6_address , mask = ipv6_mask )
+
 
             # Enable all interfaces
             ipr_switch.link('set', index=new_name_switch_veth, state='up')
@@ -345,7 +372,7 @@ class Network:
             print(f"[+] Created link from {host_device} to bridge on {switch_device}")
         return next_veth_index
 
-    def _configure_vxlan(self):
+    def _configure_vxlan(self, ipv4_underlay: bool = True):
         config, client = self.config, self.client
         
         tenant_vni = {}
@@ -358,7 +385,7 @@ class Network:
         for device in devices:
             switch = device["name"]
             pid = client.containers.get(switch).attrs["State"]["Pid"]
-            dummy_address = device["dummy_address"]
+            dummy_address = device["dummy_address"] if ipv4_underlay else device["dummy_ipv6_address"]
             for tenant in tenants:
                 ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
                 
@@ -366,7 +393,11 @@ class Network:
 
                 br_int = ipr.link_lookup(ifname=f"{switch}-d0")[0]
                 #print(ifname, br_int, dummy_address, tenant_vni[tenant])
-                ipr.link("add",ifname=ifname, kind="vxlan", vxlan_link=br_int, vxlan_local=dummy_address.split("/")[0], vxlan_port=4789, vxlan_id=tenant_vni[tenant])
+                print(dummy_address)
+                if ipv4_underlay:
+                    ipr.link("add",ifname=ifname, kind="vxlan", vxlan_link=br_int, vxlan_local=dummy_address.split("/")[0], vxlan_port=4789, vxlan_id=tenant_vni[tenant])
+                else:
+                    ipr.link("add",ifname=ifname, kind="vxlan", vxlan_link=br_int, vxlan_local6=dummy_address.split("/")[0], vxlan_port=4789, vxlan_id=tenant_vni[tenant])
                 (vxlan_int  ,) = ipr.poll(ipr.link, 'dump', timeout=5, ifname=ifname)
                 br_int = ipr.link_lookup(ifname=f"br_{tenant}_{switch}")[0]
                 ipr.link("set", index= vxlan_int["index"], master=br_int)
@@ -376,7 +407,7 @@ class Network:
                 for peer_device in devices:
                     if peer_device == device:
                         continue
-                    target_address = peer_device["dummy_address"]
+                    target_address = peer_device["dummy_address"] if ipv4_underlay else peer_device["dummy_ipv6_address"]
                     #print(vxlan_int, target_address, tenant_vni[tenant])
                     #print(ipr.fdb('dump', lladdr='00:00:00:00:00:00'))
                     ipr.fdb("append", ifindex=vxlan_int, lladdr="00:00:00:00:00:00", dst=target_address.split("/")[0], port=4789, vni=tenant_vni[tenant])
@@ -386,18 +417,21 @@ class Network:
         config, client = self.config, self.client
 
         devices_copy = config["underlay"]["devices"].copy()
-        dummy_addresses = [d["dummy_address"] for d in devices_copy]
+        #dummy_addresses = [d["dummy_address"] for d in devices_copy]
+        
         detailed_connections = config["connections"]["s2s_detailed"]
         
         # new rule: Network must be FULL MESH for static routes or else it will be too hard to implement. Will research more.
         for device in devices_copy:
             current_dummy_address = device["dummy_address"]
+            #current_dummy_ipv6_address = device["dummy_ipv6_address"]
             current_name = device["name"]
             pid = client.containers.get(current_name).attrs["State"]["Pid"]
             ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
 
             for dst_device in devices_copy:
                 dst_ip = dst_device["dummy_address"]
+                dst_ipv6 = dst_device["dummy_ipv6_address"]
                 name = dst_device["name"]
 
                 if current_dummy_address == dst_ip:
@@ -408,13 +442,24 @@ class Network:
                         continue
                     elif conn["src"] == name:
                         next_hop_name = name
-                        next_hop_ip = conn["src_ip"]
+                        src_int = conn["dst_int_name"]
+                        next_hop_ip = conn["src_ipv4"]
+                        next_hop_ipv6 = conn["src_ipv6"]
                     elif conn["dst"] == name:
                         next_hop_name = name
-                        next_hop_ip = conn["dst_ip"]
+                        src_int = conn["src_int_name"]
+                        next_hop_ip = conn["dst_ipv4"]
+                        next_hop_ipv6 = conn["dst_ipv6"]
                     #print(conn)
                 ipr.route("add", dst=dst_ip, gateway=next_hop_ip.split("/")[0])
+                src_interface = ipr.link_lookup(ifname=src_int)[0]
+                #print(detailed_connections)
+                print(dst_ipv6, next_hop_ipv6.split("/")[0], src_int)
+
+                #ipr.route("add", dst=dst_ipv6.split("/")[0], dst_len = int(dst_ipv6.split("/")[1]), gateway=next_hop_ipv6.split("/")[0], family=socket.AF_INET6, oif=src_interface, onlink=True)
+                ipr.route("add", dst=dst_ipv6, gateway=next_hop_ipv6.split("/")[0])
             print(f"[+] Appended route from {current_name} to {dst_ip} via {next_hop_name} ({next_hop_ip})")
+            print(f"[+] Appended IPv6 route from {current_name} to {dst_ipv6} via {next_hop_name} ({next_hop_ipv6})")
                 
     def dump_running_config(self):
         filename = "config/running_config.txt"
@@ -451,7 +496,7 @@ class Network:
 
         print(f"[+] Successfully removed the network")
 
-    def build_static(self):
+    def build_static(self, ipv4_underlay: bool = True):
         config = self.config
         
         try:
@@ -462,7 +507,7 @@ class Network:
             self._configure_bridge()
             next_veth_index = self._configure_s2s_veth(switch_to_switch)
             self._configure_h2s_veth(host_to_switch, next_veth_index)
-            self._configure_vxlan()
+            self._configure_vxlan(ipv4_underlay)
             self._append_routes_to_switch()
             self.dump_running_config()
 
