@@ -26,6 +26,7 @@ tenants:
   - name: grab
     vni: 101
     ipv4_address: 10.16.0.0/24
+    ipv6_address: "fd00:2616::/64"
     hosts:
       - name: grab-PC1
         ipv4_address: 10.16.0.1/24
