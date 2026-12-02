@@ -6,7 +6,7 @@ def _verify_connections(config):
     connections = config["connections"]
     h2s_cons = connections["host-to-switch"]
     s2s_cons = connections["switch-to-switch"]
-    switches = [device["name"] for device in config["underlay"]["devices"] if device["type"] == "bridge"]
+    switches = [device["name"] for device in config["underlay"]["devices"] if device["type"] in ("bridge", "switch")]
     hosts = []
     for tenant in config["tenants"]:
         for host in tenant["hosts"]:
