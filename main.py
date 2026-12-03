@@ -1,4 +1,5 @@
 import argparse
+import traceback
 from network import Network
 
 def main(args):

@@ -97,7 +97,7 @@ class Network:
             #output = subprocess.run(["docker", "run", "--network=none", "--name", host, "-dit", "alpine:latest"], capture_output=True, text=True)
             try:
                 if host_type in ("switch", "bridge"):
-                    container = client.containers.run("alpine:latest", network="none", sysctls={"net.ipv4.ip_forward":1}, name=host, detach=True, tty=True, remove=True)
+                    container = client.containers.run("alpine:latest", network="none", sysctls={"net.ipv4.ip_forward":1, "net.ipv6.conf.all.forwarding":1}, name=host, detach=True, tty=True, remove=True)
                 elif host_type in "host":
                     container = client.containers.run("alpine:latest", network="none", name=host, detach=True, tty=True, remove=True)
                 else:
@@ -238,7 +238,7 @@ class Network:
         underlay_address_ipv6 = config["underlay"]["ipv6_address"]
         p2p_ipv6_iterator = ipaddress.ip_network(underlay_address_ipv6).subnets(new_prefix=64)
         
-        loopback_subnet = list(underlay_address.subnets(new_prefix=23))[0]
+        loopback_subnet = list(underlay_address.subnets(new_prefix=25))[0]
         loopback_ipv6_subnet = next(p2p_ipv6_iterator)
         
         for index, device in enumerate(config["underlay"]["devices"]):
