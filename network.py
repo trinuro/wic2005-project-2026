@@ -9,6 +9,13 @@ import asyncio
 import itertools
 from typing import Iterator, Tuple, Union
 import socket
+# Keep the OVS processes with this network.
+from contextlib import ExitStack
+
+# Load the ACL tools.
+from c3_acl import apply_acls, prepare_acls
+# Load the tests that run before and after ACL setup.
+from c3_benchmark import benchmark, verify_block_baseline
 
 NetworkType = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 
@@ -79,6 +86,8 @@ class Network:
         self.client = docker.from_env()
         self.ipr_host = pyroute2.IPRoute()
         self.config = read_config(intent_file)
+        # Save the cleanup steps for the ACLs.
+        self.acl_resources = ExitStack()
 
     def setup(self):
         client, config = self.client, self.config
@@ -492,14 +501,24 @@ class Network:
             print("[+] Network was not initialized.")
             return
         print("[+] Removing containers...")
-        asyncio.run(self._shutdown_all(config["docker_containers"]))
+        # Stop OVS before removing its switches.
+        try:
+            # Close the files and stop the OVS processes.
+            self.acl_resources.close()
+        # Remove the containers even if OVS cleanup fails.
+        finally:
+            # Stop the containers and remove their links.
+            asyncio.run(self._shutdown_all(config["docker_containers"]))
 
         print(f"[+] Successfully removed the network")
 
-    def build_static(self, ipv4_underlay: bool = True):
+    # Choose how to apply ACLs on the static network.
+    def build_static(self, ipv4_underlay: bool = True, acl_mode: str = "static", benchmark_acls: bool = False):
         config = self.config
         
         try:
+            # Check the ACLs before creating any containers.
+            acl_plan = prepare_acls(config, acl_mode)
             self.setup()
             self._configure_dummy()
             host_to_switch = config["connections"]["host-to-switch"]
@@ -509,10 +528,21 @@ class Network:
             self._configure_h2s_veth(host_to_switch, next_veth_index)
             self._configure_vxlan(ipv4_underlay)
             self._append_routes_to_switch()
+            # Check that the paths work before adding block rules.
+            baseline = verify_block_baseline(config) if benchmark_acls else []
+            # Apply the ACLs and keep the time it took.
+            acl_seconds = apply_acls(acl_plan, acl_mode, config["docker_containers"], self.acl_resources)
+            # Save the ACL mode in the running config.
+            config["acl_mode"] = acl_mode
             self.dump_running_config()
+            # Run the same tests with the ACLs active.
+            if benchmark_acls:
+                # Print the ACL results and setup time.
+                benchmark(config, acl_mode, acl_seconds, baseline, ipv4_underlay=ipv4_underlay)
 
         except Exception as e:
-            traceback.print_exception(e)
+            # Tell the caller that the network could not start.
+            raise RuntimeError(f"Static network build failed: {e}") from e
     
 
 if __name__ == "__main__":
