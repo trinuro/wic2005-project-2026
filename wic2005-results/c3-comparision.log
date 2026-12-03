@@ -1,3 +1,0 @@
-static: 6/6 checks passed, ACL setup 0.015479 s, mean allowed RTT 0.250 ms
-openflow: 6/6 checks passed, ACL setup 0.093879 s, mean allowed RTT 0.331 ms
-Recommend static for this topology when faster ACL setup matters. Both modes passed every policy check.

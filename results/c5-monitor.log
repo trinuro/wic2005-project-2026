@@ -1,0 +1,856 @@
+[+] Built S1 , ID: e1aafb2f
+[+] Built S2 , ID: d9aa75da
+[+] Built S3 , ID: ea605ea5
+[+] Built csnet-PC1 , ID: e27371c8
+[+] Built csnet-PC2 , ID: c750d392
+[+] Built csnet-PC3 , ID: ba30db23
+[+] Built grab-PC1 , ID: b590385b
+[+] Built grab-PC2 , ID: 55003930
+[+] Built CAM1 , ID: 57c6fcc8
+[+] Built DOOR1 , ID: dfb303aa
+[+] Allocated 10.0.0.1 and 2001:2616::1 to dummy int of S1
+[+] Allocated 10.0.0.2 and 2001:2616::2 to dummy int of S2
+[+] Allocated 10.0.0.3 and 2001:2616::3 to dummy int of S3
+[+] Created bridge br_csnet_S1 for tenant csnet in switch S1
+[+] Created bridge br_grab_S1 for tenant grab in switch S1
+[+] Created bridge br_building_S1 for tenant building in switch S1
+[+] Created bridge br_csnet_S2 for tenant csnet in switch S2
+[+] Created bridge br_grab_S2 for tenant grab in switch S2
+[+] Created bridge br_building_S2 for tenant building in switch S2
+[+] Created bridge br_csnet_S3 for tenant csnet in switch S3
+[+] Created bridge br_grab_S3 for tenant grab in switch S3
+[+] Created bridge br_building_S3 for tenant building in switch S3
+[+] Created veth pair v0-S2 and v0-S1
+[+] Set veth interfaces to respective hosts
+[+] Set IP address on each host
+[+] Created veth pair v1-S3 and v1-S1
+[+] Set veth interfaces to respective hosts
+[+] Set IP address on each host
+[+] Created veth pair v2-S2 and v2-S3
+[+] Set veth interfaces to respective hosts
+[+] Set IP address on each host
+[+] Created link ends v3-S1 and v3-csnet-PC1
+[+] Created link from csnet-PC1 to bridge on S1
+[+] Created link ends v4-S2 and v4-csnet-PC2
+[+] Created link from csnet-PC2 to bridge on S2
+[+] Created link ends v5-S3 and v5-csnet-PC3
+[+] Created link from csnet-PC3 to bridge on S3
+[+] Created link ends v6-S1 and v6-grab-PC1
+[+] Created link from grab-PC1 to bridge on S1
+[+] Created link ends v7-S2 and v7-grab-PC2
+[+] Created link from grab-PC2 to bridge on S2
+[+] Created link ends v8-S1 and v8-CAM1
+[+] Created link from CAM1 to bridge on S1
+[+] Created link ends v9-S3 and v9-DOOR1
+[+] Created link from DOOR1 to bridge on S3
+[+] Created VXLAN tunnel vxl_csnetS1
+[+] Created new fdb entry on S1 to 10.0.0.2/32
+[+] Created new fdb entry on S1 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_grabS1
+[+] Created new fdb entry on S1 to 10.0.0.2/32
+[+] Created new fdb entry on S1 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_buildingS1
+[+] Created new fdb entry on S1 to 10.0.0.2/32
+[+] Created new fdb entry on S1 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_csnetS2
+[+] Created new fdb entry on S2 to 10.0.0.1/32
+[+] Created new fdb entry on S2 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_grabS2
+[+] Created new fdb entry on S2 to 10.0.0.1/32
+[+] Created new fdb entry on S2 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_buildingS2
+[+] Created new fdb entry on S2 to 10.0.0.1/32
+[+] Created new fdb entry on S2 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_csnetS3
+[+] Created new fdb entry on S3 to 10.0.0.1/32
+[+] Created new fdb entry on S3 to 10.0.0.2/32
+[+] Created VXLAN tunnel vxl_grabS3
+[+] Created new fdb entry on S3 to 10.0.0.1/32
+[+] Created new fdb entry on S3 to 10.0.0.2/32
+[+] Created VXLAN tunnel vxl_buildingS3
+[+] Created new fdb entry on S3 to 10.0.0.1/32
+[+] Created new fdb entry on S3 to 10.0.0.2/32
+[+] Appended route from S1 to 10.0.0.2/32 via S2 (10.0.0.130/30)
+[+] Appended IPv6 route from S1 to 2001:2616::2/128 via S2 (2001:2616:0:1::2/64)
+[+] Appended backup routes to 10.0.0.2/32 via v1-S1
+[+] Appended backup routes to 2001:2616::2/128 via v1-S1
+[+] Appended route from S1 to 10.0.0.3/32 via S3 (10.0.0.134/30)
+[+] Appended IPv6 route from S1 to 2001:2616::3/128 via S3 (2001:2616:0:2::2/64)
+[+] Appended backup routes to 10.0.0.3/32 via v0-S1
+[+] Appended backup routes to 2001:2616::3/128 via v0-S1
+[+] Appended route from S2 to 10.0.0.1/32 via S1 (10.0.0.129/30)
+[+] Appended IPv6 route from S2 to 2001:2616::1/128 via S1 (2001:2616:0:1::1/64)
+[+] Appended backup routes to 10.0.0.1/32 via v2-S2
+[+] Appended backup routes to 2001:2616::1/128 via v2-S2
+[+] Appended route from S2 to 10.0.0.3/32 via S3 (10.0.0.137/30)
+[+] Appended IPv6 route from S2 to 2001:2616::3/128 via S3 (2001:2616:0:3::1/64)
+[+] Appended backup routes to 10.0.0.3/32 via v0-S2
+[+] Appended backup routes to 2001:2616::3/128 via v0-S2
+[+] Appended route from S3 to 10.0.0.1/32 via S1 (10.0.0.133/30)
+[+] Appended IPv6 route from S3 to 2001:2616::1/128 via S1 (2001:2616:0:2::1/64)
+[+] Appended backup routes to 10.0.0.1/32 via v2-S3
+[+] Appended backup routes to 2001:2616::1/128 via v2-S3
+[+] Appended route from S3 to 10.0.0.2/32 via S2 (10.0.0.138/30)
+[+] Appended IPv6 route from S3 to 2001:2616::2/128 via S2 (2001:2616:0:3::2/64)
+[+] Appended backup routes to 10.0.0.2/32 via v1-S3
+[+] Appended backup routes to 2001:2616::2/128 via v1-S3
+[+] Dump running config to config/running_config.txt
+Exit [y/n]? [C5] S1/vxl_csnetS1 UP rx_packets=1 tx_packets=0
+[C5] S1/vxl_grabS1 UP rx_packets=0 tx_packets=0
+[C5] S1/vxl_buildingS1 UP rx_packets=0 tx_packets=0
+[C5] S2/vxl_csnetS2 UP rx_packets=0 tx_packets=2
+[C5] S2/vxl_grabS2 UP rx_packets=1 tx_packets=0
+[C5] S2/vxl_buildingS2 UP rx_packets=0 tx_packets=0
+[C5] S3/vxl_csnetS3 UP rx_packets=1 tx_packets=0
+[C5] S3/vxl_grabS3 UP rx_packets=0 tx_packets=2
+[C5] S3/vxl_buildingS3 UP rx_packets=0 tx_packets=0
+[C5] S1/vxl_csnetS1 UP rx_packets=18 tx_packets=16
+[C5] S1/vxl_grabS1 UP rx_packets=15 tx_packets=18
+[C5] S1/vxl_buildingS1 UP rx_packets=13 tx_packets=10
+[C5] S2/vxl_csnetS2 UP rx_packets=16 tx_packets=20
+[C5] S2/vxl_grabS2 UP rx_packets=17 tx_packets=14
+[C5] S2/vxl_buildingS2 UP rx_packets=13 tx_packets=10
+[C5] S3/vxl_csnetS3 UP rx_packets=18 tx_packets=16
+[C5] S3/vxl_grabS3 UP rx_packets=16 tx_packets=16
+[C5] S3/vxl_buildingS3 UP rx_packets=10 tx_packets=16
+[C5] S1/vxl_csnetS1 UP rx_packets=30 tx_packets=26
+[C5] S1/vxl_grabS1 UP rx_packets=26 tx_packets=32
+[C5] S1/vxl_buildingS1 UP rx_packets=26 tx_packets=22
+[C5] S2/vxl_csnetS2 UP rx_packets=27 tx_packets=32
+[C5] S2/vxl_grabS2 UP rx_packets=27 tx_packets=32
+[C5] S2/vxl_buildingS2 UP rx_packets=26 tx_packets=22
+[C5] S3/vxl_csnetS3 UP rx_packets=29 tx_packets=28
+[C5] S3/vxl_grabS3 UP rx_packets=32 tx_packets=22
+[C5] S3/vxl_buildingS3 UP rx_packets=22 tx_packets=30
+[C5] S1/vxl_csnetS1 UP rx_packets=34 tx_packets=30
+[C5] S1/vxl_grabS1 UP rx_packets=28 tx_packets=36
+[C5] S1/vxl_buildingS1 UP rx_packets=30 tx_packets=32
+[C5] S2/vxl_csnetS2 UP rx_packets=32 tx_packets=34
+[C5] S2/vxl_grabS2 UP rx_packets=30 tx_packets=32
+[C5] S2/vxl_buildingS2 UP rx_packets=33 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=32 tx_packets=34
+[C5] S3/vxl_grabS3 UP rx_packets=34 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=29 tx_packets=34
+[C5] S1/vxl_csnetS1 UP rx_packets=34 tx_packets=30
+[C5] S1/vxl_grabS1 UP rx_packets=28 tx_packets=36
+[C5] S1/vxl_buildingS1 UP rx_packets=30 tx_packets=32
+[C5] S2/vxl_csnetS2 UP rx_packets=32 tx_packets=34
+[C5] S2/vxl_grabS2 UP rx_packets=30 tx_packets=32
+[C5] S2/vxl_buildingS2 UP rx_packets=33 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=32 tx_packets=34
+[C5] S3/vxl_grabS3 UP rx_packets=34 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=29 tx_packets=34
+[C5] S1/vxl_csnetS1 UP rx_packets=35 tx_packets=32
+[C5] S1/vxl_grabS1 UP rx_packets=28 tx_packets=36
+[C5] S1/vxl_buildingS1 UP rx_packets=31 tx_packets=32
+[C5] S2/vxl_csnetS2 UP rx_packets=33 tx_packets=36
+[C5] S2/vxl_grabS2 UP rx_packets=30 tx_packets=32
+[C5] S2/vxl_buildingS2 UP rx_packets=34 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=34 tx_packets=34
+[C5] S3/vxl_grabS3 UP rx_packets=34 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=29 tx_packets=36
+[C5] S1/vxl_csnetS1 UP rx_packets=36 tx_packets=32
+[C5] S1/vxl_grabS1 UP rx_packets=29 tx_packets=38
+[C5] S1/vxl_buildingS1 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_csnetS2 UP rx_packets=34 tx_packets=36
+[C5] S2/vxl_grabS2 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_buildingS2 UP rx_packets=35 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=34 tx_packets=36
+[C5] S3/vxl_grabS3 UP rx_packets=36 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=30 tx_packets=36
+[C5] S1/vxl_csnetS1 UP rx_packets=36 tx_packets=32
+[C5] S1/vxl_grabS1 UP rx_packets=29 tx_packets=38
+[C5] S1/vxl_buildingS1 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_csnetS2 UP rx_packets=34 tx_packets=36
+[C5] S2/vxl_grabS2 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_buildingS2 UP rx_packets=35 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=34 tx_packets=36
+[C5] S3/vxl_grabS3 UP rx_packets=36 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=30 tx_packets=36
+[C5] S1/vxl_csnetS1 UP rx_packets=36 tx_packets=32
+[C5] S1/vxl_grabS1 UP rx_packets=29 tx_packets=38
+[C5] S1/vxl_buildingS1 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_csnetS2 UP rx_packets=34 tx_packets=36
+[C5] S2/vxl_grabS2 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_buildingS2 UP rx_packets=35 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=34 tx_packets=36
+[C5] S3/vxl_grabS3 UP rx_packets=36 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=30 tx_packets=36
+[C5] S1/vxl_csnetS1 UP rx_packets=36 tx_packets=32
+[C5] S1/vxl_grabS1 UP rx_packets=29 tx_packets=38
+[C5] S1/vxl_buildingS1 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_csnetS2 UP rx_packets=34 tx_packets=36
+[C5] S2/vxl_grabS2 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_buildingS2 UP rx_packets=35 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=34 tx_packets=36
+[C5] S3/vxl_grabS3 UP rx_packets=36 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=30 tx_packets=36
+[C5] S1/vxl_csnetS1 UP rx_packets=36 tx_packets=32
+[C5] S1/vxl_grabS1 UP rx_packets=29 tx_packets=38
+[C5] S1/vxl_buildingS1 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_csnetS2 UP rx_packets=34 tx_packets=36
+[C5] S2/vxl_grabS2 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_buildingS2 UP rx_packets=35 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=34 tx_packets=36
+[C5] S3/vxl_grabS3 UP rx_packets=36 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=30 tx_packets=36
+[C5] S1/vxl_csnetS1 UP rx_packets=36 tx_packets=32
+[C5] S1/vxl_grabS1 UP rx_packets=29 tx_packets=38
+[C5] S1/vxl_buildingS1 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_csnetS2 UP rx_packets=34 tx_packets=36
+[C5] S2/vxl_grabS2 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_buildingS2 UP rx_packets=35 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=34 tx_packets=36
+[C5] S3/vxl_grabS3 UP rx_packets=36 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=30 tx_packets=36
+[C5] S1/vxl_csnetS1 UP rx_packets=37 tx_packets=34
+[C5] S1/vxl_grabS1 UP rx_packets=29 tx_packets=38
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=34
+[C5] S2/vxl_csnetS2 UP rx_packets=35 tx_packets=38
+[C5] S2/vxl_grabS2 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_buildingS2 UP rx_packets=36 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=36 tx_packets=36
+[C5] S3/vxl_grabS3 UP rx_packets=36 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=30 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=37 tx_packets=34
+[C5] S1/vxl_grabS1 UP rx_packets=29 tx_packets=38
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=34
+[C5] S2/vxl_csnetS2 UP rx_packets=35 tx_packets=38
+[C5] S2/vxl_grabS2 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_buildingS2 UP rx_packets=36 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=36 tx_packets=36
+[C5] S3/vxl_grabS3 UP rx_packets=36 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=30 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=38 tx_packets=34
+[C5] S1/vxl_grabS1 UP rx_packets=29 tx_packets=38
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=36 tx_packets=38
+[C5] S2/vxl_grabS2 UP rx_packets=31 tx_packets=34
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=36 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=36 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=38 tx_packets=34
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=36 tx_packets=38
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=36 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=38 tx_packets=34
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=36 tx_packets=38
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=36 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=38 tx_packets=34
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=36 tx_packets=38
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=36 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=38 tx_packets=34
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=36 tx_packets=38
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=36 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=38 tx_packets=34
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=36 tx_packets=38
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=36 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=38 tx_packets=34
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=36 tx_packets=38
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=36 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=38 tx_packets=34
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=36 tx_packets=38
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=36 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=40 tx_packets=37
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=38 tx_packets=40
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=37 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=41 tx_packets=38
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=39 tx_packets=41
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=37 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=42 tx_packets=39
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=40 tx_packets=42
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=37 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=43 tx_packets=40
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=41 tx_packets=43
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=37 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=37 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=38
+[C5] S1/vxl_csnetS1 UP rx_packets=45 tx_packets=41
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=42 tx_packets=46
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=38 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=38 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=46 tx_packets=42
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=43 tx_packets=47
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=38 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=38 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=48 tx_packets=46
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=46 tx_packets=49
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=38 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=49 tx_packets=47
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=36
+[C5] S2/vxl_csnetS2 UP rx_packets=47 tx_packets=50
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=38 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=38
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=31 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=51 tx_packets=48
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=49 tx_packets=51
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=52 tx_packets=49
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=40
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=50 tx_packets=52
+[C5] S2/vxl_grabS2 UP rx_packets=32 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=38 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=53 tx_packets=50
+[C5] S1/vxl_grabS1 UP rx_packets=30 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=51 tx_packets=53
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=36
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=39 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=54 tx_packets=51
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=52 tx_packets=54
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=55 tx_packets=52
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=53 tx_packets=55
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=56 tx_packets=53
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=54 tx_packets=56
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=57 tx_packets=54
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=55 tx_packets=57
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=58 tx_packets=55
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=56 tx_packets=58
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=59 tx_packets=56
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=57 tx_packets=59
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=60 tx_packets=57
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=58 tx_packets=60
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=61 tx_packets=58
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=59 tx_packets=61
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=62 tx_packets=59
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=60 tx_packets=62
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=63 tx_packets=60
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=61 tx_packets=63
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=64 tx_packets=61
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=62 tx_packets=64
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=65 tx_packets=62
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=63 tx_packets=65
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=66 tx_packets=63
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=64 tx_packets=66
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=67 tx_packets=64
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=65 tx_packets=67
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=68 tx_packets=65
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=66 tx_packets=68
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=69 tx_packets=66
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=67 tx_packets=69
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=70 tx_packets=67
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=68 tx_packets=70
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 DOWN rx_packets=71 tx_packets=68
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=69 tx_packets=71
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=39 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] Bringing S1/vxl_csnetS1 up (attempt 1/2)
+[C5] S1/vxl_csnetS1 DOWN rx_packets=71 tx_packets=68
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=69 tx_packets=71
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=40 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 restored after attempt 1
+[C5] S1/vxl_csnetS1 UP rx_packets=72 tx_packets=76
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=73 tx_packets=72
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=43 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=73 tx_packets=83
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=77 tx_packets=73
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=39 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=46 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=40
+[C5] S1/vxl_csnetS1 UP rx_packets=74 tx_packets=86
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=79 tx_packets=74
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=47 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=76 tx_packets=87
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=81 tx_packets=78
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=48 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=78 tx_packets=89
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=82 tx_packets=79
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=48 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=79 tx_packets=90
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=83 tx_packets=80
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=48 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=80 tx_packets=93
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=85 tx_packets=81
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=81 tx_packets=94
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=86 tx_packets=82
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=82 tx_packets=95
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=87 tx_packets=83
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=83 tx_packets=96
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=88 tx_packets=84
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=84 tx_packets=97
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=89 tx_packets=85
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=40
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=86 tx_packets=98
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=91 tx_packets=86
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=88 tx_packets=100
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=93 tx_packets=88
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=89 tx_packets=101
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=94 tx_packets=89
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=90 tx_packets=102
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=42
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_csnetS2 UP rx_packets=95 tx_packets=90
+[C5] S2/vxl_grabS2 UP rx_packets=33 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=40 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=40 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=32 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=91 tx_packets=103
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=96 tx_packets=91
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=41 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=93 tx_packets=105
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=98 tx_packets=93
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=41 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=94 tx_packets=106
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=99 tx_packets=94
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=41 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=95 tx_packets=107
+[C5] S1/vxl_grabS1 UP rx_packets=31 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=100 tx_packets=95
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=38
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=41 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=96 tx_packets=108
+[C5] S1/vxl_grabS1 UP rx_packets=32 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=101 tx_packets=96
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=42 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=97 tx_packets=109
+[C5] S1/vxl_grabS1 UP rx_packets=32 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=102 tx_packets=97
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=42 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=98 tx_packets=110
+[C5] S1/vxl_grabS1 UP rx_packets=32 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=103 tx_packets=98
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=42 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=99 tx_packets=111
+[C5] S1/vxl_grabS1 UP rx_packets=32 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=104 tx_packets=99
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=42 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=100 tx_packets=112
+[C5] S1/vxl_grabS1 UP rx_packets=32 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=105 tx_packets=100
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=42 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=101 tx_packets=113
+[C5] S1/vxl_grabS1 UP rx_packets=32 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=106 tx_packets=101
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=42 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=102 tx_packets=114
+[C5] S1/vxl_grabS1 UP rx_packets=32 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=107 tx_packets=102
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=42 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=103 tx_packets=115
+[C5] S1/vxl_grabS1 UP rx_packets=32 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=108 tx_packets=103
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=42 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=104 tx_packets=116
+[C5] S1/vxl_grabS1 UP rx_packets=32 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=109 tx_packets=104
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=42 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=105 tx_packets=117
+[C5] S1/vxl_grabS1 UP rx_packets=32 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=110 tx_packets=105
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=42 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[C5] S1/vxl_csnetS1 UP rx_packets=106 tx_packets=118
+[C5] S1/vxl_grabS1 UP rx_packets=32 tx_packets=44
+[C5] S1/vxl_buildingS1 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_csnetS2 UP rx_packets=111 tx_packets=106
+[C5] S2/vxl_grabS2 UP rx_packets=34 tx_packets=40
+[C5] S2/vxl_buildingS2 UP rx_packets=41 tx_packets=26
+[C5] S3/vxl_csnetS3 UP rx_packets=49 tx_packets=42
+[C5] S3/vxl_grabS3 UP rx_packets=42 tx_packets=24
+[C5] S3/vxl_buildingS3 UP rx_packets=33 tx_packets=42
+[+] Removing containers...
+[+] Removed csnet-PC1
+[+] Removed S1
+[+] Removed S3
+[+] Removed csnet-PC3
+[+] Removed csnet-PC2
+[+] Removed S2
+[+] Removed grab-PC1
+[+] Removed DOOR1
+[+] Removed CAM1
+[+] Removed grab-PC2
+[+] Successfully removed the network
+Traceback (most recent call last):
+  File "/home/an/wic2005-project-2026/main.py", line 75, in <module>
+    raise SystemExit(main(args))
+                     ~~~~^^^^^^
+  File "/home/an/wic2005-project-2026/main.py", line 41, in main
+    breakme = input("Exit [y/n]? ")
+KeyboardInterrupt
