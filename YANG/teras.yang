@@ -1,0 +1,182 @@
+module teras {
+	yang-version 1.1;
+	namespace "https://teras.local";
+	prefix "teras";
+
+	revision 2026-12-04{
+		description "Alpha version";
+	}
+
+	import ietf-yang-types{
+		prefix "yang";
+		revision-date "2013-07-15";
+	}
+	import ietf-inet-types{
+		prefix "inet";
+		revision-date "2013-07-15";
+	}
+
+	container underlay {
+		description "Defines the underlay network addresses and devices";
+		leaf ipv4_address {
+			type inet:ip-prefix;
+			description "Network address of the underlay (IPv4)";
+		}
+		leaf ipv6_address {
+			type inet:ip-prefix;
+			description "Network address of the underlay (IPv6)";
+		}
+		list devices{
+			key name;
+			leaf name {
+				type string{
+					length 1..4;
+				}
+				description "Name of network device";
+			}			
+			leaf type {
+				mandatory true;
+				type enumeration{
+					enum bridge;
+					enum controller;
+				}
+				description "Type of network device";
+			}		
+		}
+	}
+	list tenants {
+		description "Tenants in the environment. Each tenant is isolated from each other.";
+		key name;
+		//mandatory true;
+		leaf name {
+			type string {
+				length 1..10;
+			}
+			description "Name of the tenant";
+		}	
+		leaf vni {
+			type uint32{
+				range "1..16777215";
+			}
+			mandatory true;
+		}	
+		leaf ipv4_address {
+			type inet:ip-prefix;
+			description "Network address of the tenant (IPv4)";
+		}
+		leaf ipv6_address {
+			type inet:ip-prefix;
+			description "Network address of the tenant (IPv4)";
+		}
+		list hosts{
+			key name;
+			leaf name {
+				type string {
+					length 1..10;
+
+				}
+				description "Name of hosts owned by tenant";
+			}
+			leaf ipv4_address {
+				type inet:ip-prefix;
+				description "Host address (IPv4)";
+			}
+			leaf ipv6_address {
+				type inet:ip-prefix;
+				description "Host address (IPv6)";
+			}
+		}
+	}
+	container connections {
+		description "List of connections/wires between hosts and network devices";
+		list host-to-switch {
+			key "src dst";
+			leaf src {
+				type union{
+					type leafref {
+						path "/teras:underlay/devices/name";
+					}	
+					type leafref {
+						path "/teras:tenants/hosts/name";
+					}	
+				}
+				description "Source end of connection";
+
+			}
+			leaf dst {
+				type union{
+					type leafref {
+						path "/teras:underlay/devices/name";
+					}	
+					type leafref {
+						path "/teras:tenants/hosts/name";
+					}	
+				}
+				description "Destination end of connection";
+
+			}
+		}
+		list switch-to-switch {
+			key "src dst";
+			leaf src {
+				type union{
+					type leafref {
+						path "/teras:underlay/devices/name";
+					}	
+					type leafref {
+						path "/teras:tenants/hosts/name";
+					}
+				}
+				description "Source end of connection";
+
+			}
+			leaf dst {
+				type union{
+					type leafref {
+						path "/teras:underlay/devices/name";
+					}	
+					type leafref {
+						path "/teras:tenants/hosts/name";
+					}
+				}
+				description "Destination end of connection";
+
+			}
+		}
+	}
+	list acls {
+		description "List ACLs between hosts";
+		//mandatory true;
+		key "src dst action";
+		ordered-by user;
+		leaf src {
+			type union{
+				type leafref {
+					path "/teras:underlay/devices/name";
+				}	
+				type leafref {
+					path "/teras:tenants/hosts/name";
+				}
+			}
+			description "Source host";
+		}
+		leaf dst {
+			type union{
+				type leafref {
+					path "/teras:underlay/devices/name";
+				}	
+				type leafref {
+					path "/teras:tenants/hosts/name";
+				}
+			}
+			description "Destination host";
+		}
+		leaf action {
+			type enumeration {
+				enum allow;
+				enum block;
+			}
+			description "Action (Allow/Block) the traffic";
+		}	
+	}
+}

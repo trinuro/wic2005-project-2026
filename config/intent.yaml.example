@@ -1,4 +1,4 @@
-underlay: 
+teras:underlay: 
   ipv4_address: 10.0.0.0/8
   ipv6_address: "2001:2616::/48"
   devices:
@@ -8,7 +8,7 @@ underlay:
       type: bridge
     - name: S3
       type: bridge
-tenants:
+teras:tenants:
   - name: csnet
     vni: 100
     ipv4_address: 10.16.0.0/24
@@ -34,25 +34,42 @@ tenants:
       - name: grab-PC2
         ipv4_address: 10.16.0.2/24
         ipv6_address: "fd00:2616::2/64"
-#  - name: building
-#     vni: 102
-#    ipv4_address: 10.16.0.0/8
-#    hosts:
-#      - name: CAM1
-#        ipv4_address: 10.16.0.1/24
-connections:
+  - name: building
+    vni: 102
+    ipv4_address: 10.16.0.0/24
+    ipv6_address: "fd00:2616::/64"
+    hosts:
+      - name: CAM1
+        ipv4_address: 10.16.0.1/24
+        ipv6_address: "fd00:2616::1/64"
+      - name: DOOR1
+        ipv4_address: 10.16.0.2/24
+        ipv6_address: "fd00:2616::2/64"
+teras:connections:
   host-to-switch:
-    - [csnet-PC1, S1]
-    - [csnet-PC2, S2]
-    - [csnet-PC3, S3]
-    - [grab-PC1, S1]
-    - [grab-PC2, S2]
+    - src: csnet-PC1
+      dst: S1
+    - src: csnet-PC2
+      dst: S2
+    - src: csnet-PC3
+      dst: S3
+    - src: grab-PC1
+      dst: S1
+    - src: grab-PC2
+      dst: S2
+    - src: CAM1
+      dst: S1
+    - src: DOOR1
+      dst: S3
 
   switch-to-switch: # Note must be full mesh network for static networks.
-    - [S1, S2]
-    - [S1, S3]
-    - [S3, S2]
-acls:
+    - src: S1
+      dst: S2
+    - src: S1
+      dst: S3
+    - src: S3
+      dst: S2
+teras:acls:
   - src: csnet-PC1
     dst: csnet-PC3
     action: block
