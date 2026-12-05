@@ -434,6 +434,7 @@ class Network:
             current_name = device["name"]
             pid = client.containers.get(current_name).attrs["State"]["Pid"]
             ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
+            interfaces = device["interfaces"]
 
             for dst_device in devices_copy:
                 dst_ip = dst_device["dummy_address"]
@@ -457,13 +458,30 @@ class Network:
                         next_hop_ip = conn["dst_ipv4"]
                         next_hop_ipv6 = conn["dst_ipv6"]
                     #print(conn)
-                ipr.route("add", dst=dst_ip, gateway=next_hop_ip.split("/")[0])
+                ipr.route("add", dst=dst_ip, gateway=next_hop_ip.split("/")[0], priority=100)
                 src_interface = ipr.link_lookup(ifname=src_int)[0]
 
                 #ipr.route("add", dst=dst_ipv6.split("/")[0], dst_len = int(dst_ipv6.split("/")[1]), gateway=next_hop_ipv6.split("/")[0], family=socket.AF_INET6, oif=src_interface, onlink=True)
-                ipr.route("add", dst=dst_ipv6, gateway=next_hop_ipv6.split("/")[0])
-            print(f"[+] Appended route from {current_name} to {dst_ip} via {next_hop_name} ({next_hop_ip})")
-            print(f"[+] Appended IPv6 route from {current_name} to {dst_ipv6} via {next_hop_name} ({next_hop_ipv6})")
+                ipr.route("add", dst=dst_ipv6, gateway=next_hop_ipv6.split("/")[0], priority=100)
+
+                print(f"[+] Appended route from {current_name} to {dst_ip} via {next_hop_name} ({next_hop_ip})")
+                print(f"[+] Appended IPv6 route from {current_name} to {dst_ipv6} via {next_hop_name} ({next_hop_ipv6})")
+                
+                # Configure backup routes
+                # Get backup route
+                backup_interface = None
+                for interface in interfaces:
+                    int_name = interface["name"]
+                    if int_name == src_int:
+                        continue # skip current int
+
+                    ifindex = ipr.link_lookup(ifname=int_name)[0] 
+                    ipr.route("add", dst=dst_ip, oif=ifindex, priority=200)
+                    ipr.route("add", dst=dst_ipv6, oif=ifindex, priority=200)
+                    print(f"[+] Appended backup routes to {dst_ip} via {int_name}")
+                    print(f"[+] Appended backup routes to {dst_ipv6} via {int_name}")
+                    break
+
                 
     def dump_running_config(self):
         filename = "config/running_config.txt"
