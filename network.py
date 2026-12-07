@@ -54,7 +54,10 @@ def partition_network(
 
 from config_verification import verify
 
-def read_config(file: str = "config/intent.yaml"):
+class InvalidConfigError(Exception):
+    pass
+
+def read_config(file: str = "config/intent.yaml", path_to_venv: str = ".env"):
     try:
         with open(file, 'r') as file:
             config = yaml.safe_load(file) 
@@ -65,8 +68,11 @@ def read_config(file: str = "config/intent.yaml"):
         print("[!]", str(e))
         return
     
+    verified = verify(config, path_to_venv)
+    if not verified:
+        raise InvalidConfigError("[!] Intent File is wrong!")
+        return
     config["docker_containers"] = []
-    verify(config)
     return config
 
 class Network:
@@ -75,19 +81,19 @@ class Network:
     ipr_host = None
     config = None
 
-    def __init__(self, intent_file: str = "config/intent.yaml"):
+    def __init__(self, intent_file: str = "config/intent.yaml", path_to_venv: str = ".env"):
         self.client = docker.from_env()
         self.ipr_host = pyroute2.IPRoute()
-        self.config = read_config(intent_file)
+        self.config = read_config(intent_file, path_to_venv)
 
     def setup(self):
         client, config = self.client, self.config
 
         container_names = []
-        for d in config["underlay"]["devices"]:
+        for d in config["teras:underlay"]["devices"]:
             container_names.append((d["type"], d["name"]))
         
-        for d in config["tenants"]:
+        for d in config["teras:tenants"]:
             for h in d["hosts"]:
                 container_names.append(("host", h["name"]))
         #print(container_names)
@@ -120,11 +126,11 @@ class Network:
     def _configure_bridge(self):
         config, client = self.config, self.client
 
-        tenants = [t["name"] for t in config["tenants"]]
+        tenants = [t["name"] for t in config["teras:tenants"]]
         #print(tenants)
         
         try:
-            switches = [client.containers.get(d["name"]) for d in config["underlay"]["devices"]]
+            switches = [client.containers.get(d["name"]) for d in config["teras:underlay"]["devices"]]
         except docker.errors.APIError as e:
             print(f"[!] Docker API error. Are you running as root? {str(e)}")
         for switch in switches:
@@ -143,12 +149,12 @@ class Network:
         
         ipr_host, config, client = self.ipr_host, self.config, self.client
 
-        underlay_address = config["underlay"]["ipv4_address"]
+        underlay_address = config["teras:underlay"]["ipv4_address"]
         prefixlen = 30
         # first /24 is for core network
         _, p2p_links = partition_network(underlay_address, 25, 30)
 
-        underlay_address_ipv6 = config["underlay"]["ipv6_address"]
+        underlay_address_ipv6 = config["teras:underlay"]["ipv6_address"]
         p2p_ipv6_iterator = ipaddress.ip_network(underlay_address_ipv6).subnets(new_prefix=64)
         # first subnet is reserved for loopback
         next(p2p_ipv6_iterator)
@@ -165,7 +171,7 @@ class Network:
                 code = e.code
                 if code == 17:
                     # Must be from previous failed attempt to create network
-                    print(f"Netlink error code {code}: {str(e)}")
+                    print(f"[!] Netlink error code {code}: {str(e)}")
                     ipr_host.link("del", index=ipr_host.link_lookup(ifname=src_veth_name)[0])
                     ipr_host.link("add", ifname=src_veth_name, kind="veth", peer=dst_veth_name)
                 else:
@@ -210,7 +216,7 @@ class Network:
             ipr_dst.addr('add', index=new_name_dst, address=str(ipv6_net_address[2]), mask = 64, family=socket.AF_INET6)
             ipr_dst.link('set', index=new_name_dst["index"], state='up')
 
-            devices = config["underlay"]["devices"]
+            devices = config["teras:underlay"]["devices"]
             for device in devices:
                 if device["name"] == src:
                     device.setdefault("interfaces", [])
@@ -224,7 +230,7 @@ class Network:
             print(f"[+] Set IP address on each host")
             next_veth_index += 1
         
-            connections = config["connections"]
+            connections = config["teras:connections"]
             connections.setdefault("s2s_detailed",[])
             s2s_info = {"src": src, "dst":dst, "src_int_name": src_veth_name, "dst_int_name": dst_veth_name, "src_ipv4": f"{str(network_address[1])}/{prefixlen}", "dst_ipv4": f"{str(network_address[2])}/{prefixlen}", "subnet_ipv4": str(network_address), "src_ipv6": f"{str(ipv6_net_address[1])}/64", "dst_ipv6": f"{str(ipv6_net_address[2])}/64", "subnet_ipv6": str(ipv6_net_address)}
             connections["s2s_detailed"].append(s2s_info)
@@ -234,14 +240,14 @@ class Network:
     def _configure_dummy(self):
         config, client = self.config, self.client
         
-        underlay_address = ipaddress.ip_network(config["underlay"]["ipv4_address"])
-        underlay_address_ipv6 = config["underlay"]["ipv6_address"]
+        underlay_address = ipaddress.ip_network(config["teras:underlay"]["ipv4_address"])
+        underlay_address_ipv6 = config["teras:underlay"]["ipv6_address"]
         p2p_ipv6_iterator = ipaddress.ip_network(underlay_address_ipv6).subnets(new_prefix=64)
         
         loopback_subnet = list(underlay_address.subnets(new_prefix=25))[0]
         loopback_ipv6_subnet = next(p2p_ipv6_iterator)
         
-        for index, device in enumerate(config["underlay"]["devices"]):
+        for index, device in enumerate(config["teras:underlay"]["devices"]):
              switch = device["name"]
              loopback_ip = str(loopback_subnet[index+1])
              loopback_ipv6 = str(loopback_ipv6_subnet[index+1])
@@ -271,9 +277,9 @@ class Network:
         tenant_hosts = {} # tenant_hosts["name"] = [PC1, PC2 ...]
         host_ips = {} # host_ips["PC1"] = x.x.x.x
         host_ipv6 = {}
-        switch_list = [d["name"] for d in config["underlay"]["devices"]]
+        switch_list = [d["name"] for d in config["teras:underlay"]["devices"]]
         host_list = []
-        tenants = config["tenants"]
+        tenants = config["teras:tenants"]
         next_veth_index = previous_veth_index
 
         for tenant in tenants:
@@ -377,10 +383,10 @@ class Network:
         
         tenant_vni = {}
         tenants = []
-        for tenant in config["tenants"]:
+        for tenant in config["teras:tenants"]:
             tenant_vni.setdefault(tenant["name"], tenant["vni"])
             tenants.append(tenant["name"])
-        devices = config["underlay"]["devices"]
+        devices = config["teras:underlay"]["devices"]
 
         for device in devices:
             switch = device["name"]
@@ -393,7 +399,7 @@ class Network:
 
                 br_int = ipr.link_lookup(ifname=f"{switch}-d0")[0]
                 #print(ifname, br_int, dummy_address, tenant_vni[tenant])
-                print(dummy_address)
+                #print(dummy_address)
                 if ipv4_underlay:
                     ipr.link("add",ifname=ifname, kind="vxlan", vxlan_link=br_int, vxlan_local=dummy_address.split("/")[0], vxlan_port=4789, vxlan_id=tenant_vni[tenant])
                 else:
@@ -416,10 +422,10 @@ class Network:
     def _append_routes_to_switch(self):
         config, client = self.config, self.client
 
-        devices_copy = config["underlay"]["devices"].copy()
+        devices_copy = config["teras:underlay"]["devices"].copy()
         #dummy_addresses = [d["dummy_address"] for d in devices_copy]
         
-        detailed_connections = config["connections"]["s2s_detailed"]
+        detailed_connections = config["teras:connections"]["s2s_detailed"]
         
         # new rule: Network must be FULL MESH for static routes or else it will be too hard to implement. Will research more.
         for device in devices_copy:
@@ -428,6 +434,7 @@ class Network:
             current_name = device["name"]
             pid = client.containers.get(current_name).attrs["State"]["Pid"]
             ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
+            interfaces = device["interfaces"]
 
             for dst_device in devices_copy:
                 dst_ip = dst_device["dummy_address"]
@@ -451,15 +458,30 @@ class Network:
                         next_hop_ip = conn["dst_ipv4"]
                         next_hop_ipv6 = conn["dst_ipv6"]
                     #print(conn)
-                ipr.route("add", dst=dst_ip, gateway=next_hop_ip.split("/")[0])
+                ipr.route("add", dst=dst_ip, gateway=next_hop_ip.split("/")[0], priority=100)
                 src_interface = ipr.link_lookup(ifname=src_int)[0]
-                #print(detailed_connections)
-                print(dst_ipv6, next_hop_ipv6.split("/")[0], src_int)
 
                 #ipr.route("add", dst=dst_ipv6.split("/")[0], dst_len = int(dst_ipv6.split("/")[1]), gateway=next_hop_ipv6.split("/")[0], family=socket.AF_INET6, oif=src_interface, onlink=True)
-                ipr.route("add", dst=dst_ipv6, gateway=next_hop_ipv6.split("/")[0])
-            print(f"[+] Appended route from {current_name} to {dst_ip} via {next_hop_name} ({next_hop_ip})")
-            print(f"[+] Appended IPv6 route from {current_name} to {dst_ipv6} via {next_hop_name} ({next_hop_ipv6})")
+                ipr.route("add", dst=dst_ipv6, gateway=next_hop_ipv6.split("/")[0], priority=100)
+
+                print(f"[+] Appended route from {current_name} to {dst_ip} via {next_hop_name} ({next_hop_ip})")
+                print(f"[+] Appended IPv6 route from {current_name} to {dst_ipv6} via {next_hop_name} ({next_hop_ipv6})")
+                
+                # Configure backup routes
+                # Get backup route
+                backup_interface = None
+                for interface in interfaces:
+                    int_name = interface["name"]
+                    if int_name == src_int:
+                        continue # skip current int
+
+                    ifindex = ipr.link_lookup(ifname=int_name)[0] 
+                    ipr.route("add", dst=dst_ip, oif=ifindex, priority=200)
+                    ipr.route("add", dst=dst_ipv6, oif=ifindex, priority=200)
+                    print(f"[+] Appended backup routes to {dst_ip} via {int_name}")
+                    print(f"[+] Appended backup routes to {dst_ipv6} via {int_name}")
+                    break
+
                 
     def dump_running_config(self):
         filename = "config/running_config.txt"
@@ -502,8 +524,20 @@ class Network:
         try:
             self.setup()
             self._configure_dummy()
-            host_to_switch = config["connections"]["host-to-switch"]
-            switch_to_switch = config["connections"]["switch-to-switch"]
+            
+            host_to_switch = []
+            for conn in config["teras:connections"]["host-to-switch"]:
+                src = conn["src"]
+                dst = conn["dst"]
+
+                host_to_switch.append([src, dst]) 
+
+            switch_to_switch = []
+            for conn in config["teras:connections"]["switch-to-switch"]:
+                src = conn["src"]
+                dst = conn["dst"]
+                switch_to_switch.append([src, dst]) 
+            
             self._configure_bridge()
             next_veth_index = self._configure_s2s_veth(switch_to_switch)
             self._configure_h2s_veth(host_to_switch, next_veth_index)

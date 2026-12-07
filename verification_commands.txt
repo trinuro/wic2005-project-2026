@@ -1,1 +1,0 @@
-docker exec -it csnet-PC2 ping -c 2 192.168.0.3
