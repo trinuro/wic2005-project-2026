@@ -7,6 +7,7 @@ import ipaddress
 import traceback
 import asyncio
 import itertools
+from copy import deepcopy
 from typing import Iterator, Tuple, Union
 import socket
 
@@ -57,34 +58,48 @@ from config_verification import verify
 class InvalidConfigError(Exception):
     pass
 
-def read_config(file: str = "config/intent.yaml", path_to_venv: str = ".env"):
+def read_config(file: str = "config/intent.yaml", path_to_venv: str = ".env") -> dict:
     try:
-        with open(file, 'r') as file:
-            config = yaml.safe_load(file) 
-    except FileNotFoundError as e:
-        print("[!] intent.yaml not found. Copy intent.yaml.example into intent.yaml and define your desired network topology!")
-        return
-    except Exception as e:
-        print("[!]", str(e))
-        return
-    
-    verified = verify(config, path_to_venv)
+        with open(file, "r", encoding="utf-8") as intent_file:
+            config = yaml.safe_load(intent_file)
+    except (OSError, yaml.YAMLError) as exc:
+        raise InvalidConfigError(f"Unable to read intent file {file!r}: {exc}") from exc
+
+    if not isinstance(config, dict):
+        raise InvalidConfigError("Intent file must contain a YAML mapping.")
+
+    try:
+        verified = verify(config, path_to_venv)
+    except Exception as exc:
+        raise InvalidConfigError(f"Unable to validate intent file {file!r}: {exc}") from exc
     if not verified:
-        raise InvalidConfigError("[!] Intent File is wrong!")
-        return
-    config["docker_containers"] = []
-    return config
+        raise InvalidConfigError(f"Intent file {file!r} does not match the YANG model.")
+    validated_config = deepcopy(config)
+    validated_config["docker_containers"] = []
+    return validated_config
 
 class Network:
 
-    client = None
-    ipr_host = None
-    config = None
-
-    def __init__(self, intent_file: str = "config/intent.yaml", path_to_venv: str = ".env"):
+    def __init__(
+        self,
+        intent_file: str = "config/intent.yaml",
+        path_to_venv: str = ".env",
+        *,
+        validated_config: dict | None = None,
+    ):
+        self.config = (
+            deepcopy(validated_config)
+            if validated_config is not None
+            else read_config(intent_file, path_to_venv)
+        )
+        self.config.setdefault("docker_containers", [])
         self.client = docker.from_env()
         self.ipr_host = pyroute2.IPRoute()
-        self.config = read_config(intent_file, path_to_venv)
+        self.ipv4_underlay = True
+
+    @classmethod
+    def from_validated_config(cls, config: dict):
+        return cls(validated_config=config)
 
     def setup(self):
         client, config = self.client, self.config
@@ -514,7 +529,16 @@ class Network:
             print("[+] Network was not initialized.")
             return
         print("[+] Removing containers...")
-        asyncio.run(self._shutdown_all(config["docker_containers"]))
+        containers = {
+            container.id: container for container in config["docker_containers"]
+        }
+        managed_containers = self.client.containers.list(
+            all=True, filters={"label": "teras.managed=true"}
+        )
+        containers.update(
+            {container.id: container for container in managed_containers}
+        )
+        asyncio.run(self._shutdown_all(list(containers.values())))
 
         print(f"[+] Successfully removed the network")
 
@@ -547,6 +571,851 @@ class Network:
 
         except Exception as e:
             traceback.print_exception(e)
+
+    @staticmethod
+    def _resource_alias(resource: str) -> str:
+        return f"teras-managed:{resource}"
+
+    def _namespace(self, container_name: str):
+        container = self.client.containers.get(container_name)
+        pid = container.attrs["State"]["Pid"]
+        if not pid:
+            raise RuntimeError(f"Container {container_name!r} is not running.")
+        return pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
+
+    @staticmethod
+    def _address_parts(cidr: str):
+        interface = ipaddress.ip_interface(cidr)
+        return str(interface.ip), interface.network.prefixlen
+
+    @staticmethod
+    def _link_by_name(ipr, name: str):
+        links = ipr.get_links(ifname=name)
+        return links[0] if links else None
+
+    @staticmethod
+    def _link_kind(link) -> str | None:
+        link_info = link.get_attr("IFLA_LINKINFO")
+        return link_info.get_attr("IFLA_INFO_KIND") if link_info else None
+
+    @staticmethod
+    def _link_alias(link) -> str | None:
+        return link.get_attr("IFLA_IFALIAS")
+
+    @staticmethod
+    def _interface_addresses(ipr, link) -> set[str]:
+        addresses = set()
+        for address in ipr.get_addr(index=link["index"]):
+            value = address.get_attr("IFA_LOCAL") or address.get_attr("IFA_ADDRESS")
+            if value:
+                addresses.add(f"{value}/{address['prefixlen']}")
+        return addresses
+
+    def observe_state(self):
+        """Return a normalized view of labeled containers and Teras-owned links."""
+        from change_pipeline import NetworkSnapshot, build_desired_state
+
+        desired = build_desired_state(self.config)
+        actual = {}
+        containers = self.client.containers.list(
+            all=True, filters={"label": "teras.managed=true"}
+        )
+        managed = {
+            container.name: container
+            for container in containers
+            if container.labels.get("teras.managed") == "true"
+        }
+        for resource, specification in desired.resources.items():
+            if resource.startswith("container:"):
+                name = resource.split(":", 1)[1]
+                container = managed.get(name)
+                if container is not None:
+                    expected_role = (
+                        "switch"
+                        if specification["kind"] in ("switch", "bridge")
+                        else "host"
+                    )
+                    actual[resource] = (
+                        specification.copy()
+                        if container.status == "running"
+                        and container.labels.get("teras.role") == expected_role
+                        and container.labels.get("teras.kind")
+                        == specification["kind"]
+                        else {**specification, "_drifted": True}
+                    )
+
+        link_records = {}
+        for container_name, container in managed.items():
+            role = container.labels.get("teras.role")
+            if role not in ("switch", "host") or container.status != "running":
+                continue
+            ipr = self._namespace(container_name)
+            try:
+                for link in ipr.get_links():
+                    alias = self._link_alias(link)
+                    if not alias or not alias.startswith("teras-managed:"):
+                        continue
+                    resource = alias.removeprefix("teras-managed:")
+                    link_records.setdefault(resource, []).append(
+                        (container_name, link.get_attr("IFLA_IFNAME"))
+                    )
+            finally:
+                ipr.close()
+
+        for resource, specification in desired.resources.items():
+            if resource.startswith(("container:", "route:")):
+                continue
+            for container_name, interface_name in self._resource_endpoints(
+                resource, specification
+            ):
+                container = managed.get(container_name)
+                if (
+                    container is None
+                    or container.status != "running"
+                    or container.labels.get("teras.role") not in ("switch", "host")
+                ):
+                    continue
+                ipr = self._namespace(container_name)
+                try:
+                    link = self._link_by_name(ipr, interface_name)
+                    if (
+                        link is not None
+                        and self._link_alias(link) != self._resource_alias(resource)
+                    ):
+                        raise RuntimeError(
+                            f"Interface {interface_name!r} in {container_name!r} "
+                            "exists without its Teras ownership marker."
+                        )
+                finally:
+                    ipr.close()
+            records = link_records.get(resource, [])
+            if self._observed_resource_matches(resource, specification, records):
+                actual[resource] = specification.copy()
+            elif records:
+                actual[resource] = {**specification, "_drifted": True}
+
+        for resource, records in link_records.items():
+            if resource in desired.resources or not records:
+                continue
+            kind, *parts = resource.split(":")
+            if kind == "dummy":
+                orphan = {"interface": records[0][1]}
+            elif kind == "bridge":
+                orphan = {"interface": records[0][1]}
+            elif kind == "switch-link" and len(parts) == 2:
+                source_records = [
+                    record for record in records if record[0] == parts[0]
+                ]
+                endpoint = source_records[0] if source_records else records[0]
+                orphan = {
+                    "src": parts[0],
+                    "dst": parts[1],
+                    "switch": endpoint[0],
+                    "src_interface": endpoint[1],
+                }
+            elif kind == "host-link" and len(parts) == 1:
+                host = parts[0]
+                switch_records = [
+                    record for record in records if record[0] != host
+                ]
+                if not switch_records:
+                    actual[resource] = {"_orphaned": True}
+                    continue
+                orphan = {
+                    "host": host,
+                    "switch": switch_records[0][0],
+                    "switch_interface": switch_records[0][1],
+                }
+            elif kind == "vxlan" and len(parts) == 2:
+                orphan = {
+                    "switch": parts[1],
+                    "interface": records[0][1],
+                }
+            else:
+                actual[resource] = {"_orphaned": True}
+                continue
+            actual[resource] = orphan
+
+        for resource, specification in desired.resources.items():
+            if not resource.startswith("route:"):
+                continue
+            switch = specification["switch"]
+            container = managed.get(switch)
+            if container is None or container.status != "running":
+                continue
+            ipr = self._namespace(switch)
+            try:
+                if self._route_exists(ipr, specification):
+                    actual[resource] = specification.copy()
+                else:
+                    routes = self._routes_for_switch(ipr, specification)
+                    if routes:
+                        actual[resource] = {**specification, "_drifted": True}
+            finally:
+                ipr.close()
+
+        underlay4 = ipaddress.ip_network(
+            self.config["teras:underlay"]["ipv4_address"]
+        )
+        underlay6 = ipaddress.ip_network(
+            self.config["teras:underlay"]["ipv6_address"]
+        )
+        loopback4 = next(underlay4.subnets(new_prefix=25))
+        loopback6 = next(underlay6.subnets(new_prefix=64))
+        for switch, container in managed.items():
+            if (
+                container.labels.get("teras.role") != "switch"
+                or container.status != "running"
+            ):
+                continue
+            ipr = self._namespace(switch)
+            try:
+                routes4 = [
+                    route
+                    for route in ipr.get_routes(family=socket.AF_INET)
+                    if route["proto"] == 4 and route.get_attr("RTA_DST")
+                ]
+                for route4 in routes4:
+                    destination4 = route4.get_attr("RTA_DST")
+                    destination4_ip = ipaddress.ip_address(destination4)
+                    if destination4_ip not in loopback4:
+                        continue
+                    resource = f"route:{switch}:{destination4}"
+                    if resource in desired.resources:
+                        continue
+                    offset = int(destination4_ip) - int(loopback4[0])
+                    destination6 = str(loopback6[offset])
+                    prefix = route4["dst_len"]
+                    routes6 = [
+                        route
+                        for route in ipr.get_routes(family=socket.AF_INET6)
+                        if route["proto"] == 4
+                        and route.get_attr("RTA_DST") == destination6
+                    ]
+                    route6 = next(
+                        (
+                            route
+                            for route in routes6
+                            if route.get_attr("RTA_PRIORITY") == 100
+                        ),
+                        routes6[0] if routes6 else None,
+                    )
+                    primary4 = next(
+                        (route for route in routes4 if route.get_attr("RTA_DST") == destination4 and route.get_attr("RTA_PRIORITY") == 100),
+                        route4,
+                    )
+                    primary6 = route6
+                    backup_interfaces = []
+                    for backup in routes4:
+                        if (
+                            backup.get_attr("RTA_DST") == destination4
+                            and backup.get_attr("RTA_PRIORITY") == 200
+                        ):
+                            interface = ipr.get_links(index=backup.get_attr("RTA_OIF"))[0]
+                            name = interface.get_attr("IFLA_IFNAME")
+                            if name not in backup_interfaces:
+                                backup_interfaces.append(name)
+                    primary_oif = primary4.get_attr("RTA_OIF")
+                    primary_interface = (
+                        ipr.get_links(index=primary_oif)[0].get_attr("IFLA_IFNAME")
+                        if primary_oif
+                        else ""
+                    )
+                    actual[resource] = {
+                        "switch": switch,
+                        "destination": f"{destination4}/{prefix}",
+                        "destination_ipv6": (
+                            f"{destination6}/{primary6['dst_len']}"
+                            if primary6
+                            else f"{destination6}/128"
+                        ),
+                        "gateway_ipv4": primary4.get_attr("RTA_GATEWAY"),
+                        "gateway_ipv6": (
+                            primary6.get_attr("RTA_GATEWAY") if primary6 else None
+                        ),
+                        "interface": primary_interface,
+                        "backup_interfaces": backup_interfaces,
+                    }
+            finally:
+                ipr.close()
+
+        for container in containers:
+            resource = container.labels.get("teras.resource")
+            if (
+                resource
+                and resource.startswith("container:")
+                and resource not in desired.resources
+            ):
+                actual[resource] = {
+                    "name": container.name,
+                    "kind": container.labels.get("teras.kind", "unknown"),
+                }
+
+        return NetworkSnapshot(resources=actual)
+
+    @staticmethod
+    def _resource_endpoints(resource, specification):
+        kind = resource.split(":", 1)[0]
+        if kind in ("dummy", "bridge"):
+            container = (
+                resource.split(":")[1]
+                if kind == "dummy"
+                else specification["switch"]
+            )
+            return [(container, specification["interface"])]
+        if kind == "switch-link":
+            return [
+                (specification["src"], specification["src_interface"]),
+                (specification["dst"], specification["dst_interface"]),
+            ]
+        if kind == "host-link":
+            return [
+                (specification["switch"], specification["switch_interface"]),
+                (specification["host"], specification["host_interface"]),
+            ]
+        if kind == "vxlan":
+            return [(specification["switch"], specification["interface"])]
+        raise ValueError(f"Unsupported resource type: {kind}")
+
+    def _observed_resource_matches(self, resource, specification, records) -> bool:
+        kind = resource.split(":", 1)[0]
+        if not records:
+            return False
+        if kind in ("dummy", "bridge", "vxlan"):
+            required_names = [specification["interface"]]
+        elif kind == "switch-link":
+            required_names = [
+                specification["src_interface"],
+                specification["dst_interface"],
+            ]
+        elif kind == "host-link":
+            required_names = [
+                specification["host_interface"],
+                specification["switch_interface"],
+            ]
+        else:
+            raise ValueError(f"Unsupported resource type: {kind}")
+        found = {interface_name: container_name for container_name, interface_name in records}
+        if len(records) != len(required_names) or set(found) != set(required_names):
+            return False
+
+        for name in required_names:
+            container_name = found[name]
+            ipr = self._namespace(container_name)
+            try:
+                link = self._link_by_name(ipr, name)
+                if link is None or not link["flags"] & 1:
+                    return False
+                expected_kind = {
+                    "dummy": "dummy",
+                    "bridge": "bridge",
+                    "switch-link": "veth",
+                    "host-link": "veth",
+                    "vxlan": "vxlan",
+                }[kind]
+                if self._link_kind(link) != expected_kind:
+                    return False
+
+                expected_addresses = []
+                if kind == "dummy":
+                    expected_addresses = [
+                        specification["ipv4_address"],
+                        specification["ipv6_address"],
+                    ]
+                elif kind == "switch-link":
+                    side = "src" if name == specification["src_interface"] else "dst"
+                    expected_addresses = [
+                        specification[f"{side}_ipv4"],
+                        specification[f"{side}_ipv6"],
+                    ]
+                elif kind == "host-link" and container_name == specification["host"]:
+                    expected_addresses = [
+                        specification["ipv4_address"],
+                        specification["ipv6_address"],
+                    ]
+                if expected_addresses and not set(expected_addresses).issubset(
+                    self._interface_addresses(ipr, link)
+                ):
+                    return False
+
+                if kind in ("host-link", "vxlan") and name in (
+                    specification.get("switch_interface"),
+                    specification.get("interface"),
+                ):
+                    switch = specification["switch"]
+                    expected_master_name = (
+                        specification["bridge"]
+                        if kind == "host-link"
+                        else f"br_{specification['tenant']}_{switch}"
+                    )
+                    master_ipr = ipr if switch == container_name else self._namespace(switch)
+                    try:
+                        master_link = self._link_by_name(master_ipr, expected_master_name)
+                        if master_link is None or link.get_attr("IFLA_MASTER") != master_link["index"]:
+                            return False
+                    finally:
+                        if master_ipr is not ipr:
+                            master_ipr.close()
+
+                if kind == "vxlan":
+                    link_info = link.get_attr("IFLA_LINKINFO")
+                    info_data = link_info.get_attr("IFLA_INFO_DATA") if link_info else None
+                    if not info_data or info_data.get_attr("IFLA_VXLAN_ID") != specification["vni"]:
+                        return False
+                    expected_local = (
+                        specification["local_ipv4"]
+                        if self.ipv4_underlay
+                        else specification["local_ipv6"]
+                    )
+                    local_attribute = (
+                        "IFLA_VXLAN_LOCAL"
+                        if self.ipv4_underlay
+                        else "IFLA_VXLAN_LOCAL6"
+                    )
+                    if info_data.get_attr(local_attribute) != expected_local:
+                        return False
+                    if info_data.get_attr("IFLA_VXLAN_PORT") != 4789:
+                        return False
+                    dummy = self._link_by_name(ipr, f"{specification['switch']}-d0")
+                    if info_data.get_attr("IFLA_VXLAN_LINK") != dummy["index"]:
+                        return False
+                    expected_peers = {
+                        peer["ipv4" if self.ipv4_underlay else "ipv6"]
+                        for peer in specification["peers"].values()
+                    }
+                    fdb_entries = ipr.fdb("dump", ifindex=link["index"])
+                    if not self._vxlan_fdb_matches(
+                        expected_peers, specification["vni"], 4789, fdb_entries
+                    ):
+                        return False
+            finally:
+                ipr.close()
+
+        return True
+
+    @staticmethod
+    def _vxlan_fdb_matches(expected_peers, vni, port, fdb_entries) -> bool:
+        return all(
+            any(
+                entry.get_attr("NDA_DST") == peer
+                and entry.get_attr("NDA_VNI") in (None, vni)
+                and entry.get_attr("NDA_PORT") in (None, port)
+                for entry in fdb_entries
+            )
+            for peer in expected_peers
+        )
+
+    @staticmethod
+    def _route_entries(ipr, family):
+        return ipr.get_routes(family=family)
+
+    def _routes_for_switch(self, ipr, specification):
+        found = []
+        for family, destination in (
+            (socket.AF_INET, specification["destination"]),
+            (socket.AF_INET6, specification["destination_ipv6"]),
+        ):
+            target = ipaddress.ip_interface(destination)
+            for route in self._route_entries(ipr, family):
+                route_destination = route.get_attr("RTA_DST")
+                if (
+                    route_destination == str(target.ip)
+                    and route["dst_len"] == target.network.prefixlen
+                ):
+                    found.append(route)
+        return found
+
+    def _route_exists(self, ipr, specification):
+        routes = self._routes_for_switch(ipr, specification)
+        primary_interface = ipr.link_lookup(ifname=specification["interface"])
+        if not primary_interface:
+            return False
+        for family, destination, gateway in (
+            (
+                socket.AF_INET,
+                specification["destination"],
+                specification["gateway_ipv4"],
+            ),
+            (
+                socket.AF_INET6,
+                specification["destination_ipv6"],
+                specification["gateway_ipv6"],
+            ),
+        ):
+            target = ipaddress.ip_interface(destination)
+            if not any(
+                route.get_attr("RTA_DST") == str(target.ip)
+                and route["dst_len"] == target.network.prefixlen
+                and route.get_attr("RTA_GATEWAY") == gateway
+                and route.get_attr("RTA_OIF") == primary_interface[0]
+                and route.get_attr("RTA_PRIORITY") == 100
+                for route in routes
+                if route["family"] == family
+            ):
+                return False
+        for interface_name in specification["backup_interfaces"]:
+            interface = ipr.link_lookup(ifname=interface_name)
+            if not interface:
+                return False
+            for family, destination in (
+                (socket.AF_INET, specification["destination"]),
+                (socket.AF_INET6, specification["destination_ipv6"]),
+            ):
+                target = ipaddress.ip_interface(destination)
+                if not any(
+                    route["family"] == family
+                    and route.get_attr("RTA_DST") == str(target.ip)
+                    and route["dst_len"] == target.network.prefixlen
+                    and route.get_attr("RTA_OIF") == interface[0]
+                    and route.get_attr("RTA_PRIORITY") == 200
+                    for route in routes
+                ):
+                    return False
+        return True
+
+    def apply_change(self, change):
+        """Apply one resource change through Docker and pyroute2 APIs."""
+        if change.action not in ("create", "update", "delete"):
+            raise ValueError(f"Unsupported change action: {change.action}")
+        if change.action == "delete":
+            self._delete_resource(change.resource, change.before or {})
+            return
+        if change.action == "update":
+            self._delete_resource(change.resource, change.before or {})
+        self._create_resource(change.resource, change.after or {})
+
+    def _create_resource(self, resource, specification):
+        kind = resource.split(":", 1)[0]
+        if kind == "container":
+            name = specification["name"]
+            is_switch = specification["kind"] in ("switch", "bridge")
+            options = {
+                "network": "none",
+                "name": name,
+                "detach": True,
+                "tty": True,
+                "remove": True,
+                "labels": {
+                    "teras.managed": "true",
+                    "teras.role": "switch" if is_switch else "host",
+                    "teras.resource": resource,
+                    "teras.kind": specification["kind"],
+                },
+            }
+            if is_switch:
+                options["sysctls"] = {
+                    "net.ipv4.ip_forward": 1,
+                    "net.ipv6.conf.all.forwarding": 1,
+                }
+            container = self.client.containers.run("alpine:latest", **options)
+            self.config["docker_containers"].append(container)
+            return
+
+        if kind == "route":
+            ipr = self._namespace(specification["switch"])
+            try:
+                self._configure_route(ipr, specification)
+            finally:
+                ipr.close()
+            return
+
+        if kind == "switch-link":
+            self._create_veth(
+                specification["src"],
+                specification["dst"],
+                specification["src_interface"],
+                specification["dst_interface"],
+                resource,
+                [
+                    (specification["src"], specification["src_interface"], specification["src_ipv4"]),
+                    (specification["src"], specification["src_interface"], specification["src_ipv6"]),
+                    (specification["dst"], specification["dst_interface"], specification["dst_ipv4"]),
+                    (specification["dst"], specification["dst_interface"], specification["dst_ipv6"]),
+                ],
+            )
+            return
+
+        if kind == "host-link":
+            self._create_veth(
+                specification["switch"],
+                specification["host"],
+                specification["switch_interface"],
+                specification["host_interface"],
+                resource,
+                [
+                    (specification["host"], specification["host_interface"], specification["ipv4_address"]),
+                    (specification["host"], specification["host_interface"], specification["ipv6_address"]),
+                ],
+                master=(specification["switch"], specification["switch_interface"], specification["bridge"]),
+            )
+            return
+
+        container_name = specification.get("switch")
+        if kind == "dummy":
+            container_name = resource.split(":")[1]
+        if kind == "bridge":
+            container_name = resource.split(":")[2]
+        if kind in ("dummy", "bridge"):
+            ipr = self._namespace(container_name)
+            try:
+                if kind == "dummy":
+                    ifname = specification["interface"]
+                    ipr.link("add", ifname=ifname, kind="dummy")
+                else:
+                    ifname = specification["interface"]
+                    ipr.link("add", ifname=ifname, kind="bridge")
+                link = self._link_by_name(ipr, ifname)
+                ipr.link("set", index=link["index"], ifalias=self._resource_alias(resource))
+                if kind == "dummy":
+                    for cidr in (
+                        specification["ipv4_address"],
+                        specification["ipv6_address"],
+                    ):
+                        address, prefix = self._address_parts(cidr)
+                        kwargs = {"index": link["index"], "address": address, "mask": prefix}
+                        if ipaddress.ip_interface(cidr).version == 6:
+                            kwargs["family"] = socket.AF_INET6
+                        ipr.addr("add", **kwargs)
+                ipr.link("set", index=link["index"], state="up")
+            finally:
+                ipr.close()
+            return
+
+        if kind == "vxlan":
+            self._create_vxlan(resource, specification)
+            return
+
+        raise ValueError(f"Unsupported resource type: {kind}")
+
+    def _create_veth(
+        self,
+        first_container,
+        second_container,
+        first_interface,
+        second_interface,
+        resource,
+        addresses,
+        master=None,
+    ):
+        self.ipr_host.link(
+            "add",
+            ifname=first_interface,
+            kind="veth",
+            peer=second_interface,
+        )
+        links = {
+            link.get_attr("IFLA_IFNAME"): link
+            for link in self.ipr_host.get_links()
+            if link.get_attr("IFLA_IFNAME") in (first_interface, second_interface)
+        }
+        first_link, second_link = links[first_interface], links[second_interface]
+        first_ipr = self._namespace(first_container)
+        second_ipr = self._namespace(second_container)
+        try:
+            self.ipr_host.link(
+                "set",
+                index=first_link["index"],
+                net_ns_fd=f"/proc/{self.client.containers.get(first_container).attrs['State']['Pid']}/ns/net",
+            )
+            self.ipr_host.link(
+                "set",
+                index=second_link["index"],
+                net_ns_fd=f"/proc/{self.client.containers.get(second_container).attrs['State']['Pid']}/ns/net",
+            )
+            first_link = self._link_by_name(first_ipr, first_interface)
+            second_link = self._link_by_name(second_ipr, second_interface)
+            for ipr, link in ((first_ipr, first_link), (second_ipr, second_link)):
+                ipr.link("set", index=link["index"], ifalias=self._resource_alias(resource))
+            for container, ifname, cidr in addresses:
+                ipr = first_ipr if container == first_container else second_ipr
+                link = self._link_by_name(ipr, ifname)
+                address, prefix = self._address_parts(cidr)
+                kwargs = {"index": link["index"], "address": address, "mask": prefix}
+                if ipaddress.ip_interface(cidr).version == 6:
+                    kwargs["family"] = socket.AF_INET6
+                ipr.addr("add", **kwargs)
+            if master:
+                switch_name, switch_interface, bridge_name = master
+                switch_ipr = first_ipr if first_container == switch_name else second_ipr
+                switch_link = self._link_by_name(switch_ipr, switch_interface)
+                bridge = self._link_by_name(switch_ipr, bridge_name)
+                switch_ipr.link(
+                    "set", index=switch_link["index"], master=bridge["index"]
+                )
+            first_ipr.link("set", index=first_link["index"], state="up")
+            second_ipr.link("set", index=second_link["index"], state="up")
+        finally:
+            first_ipr.close()
+            second_ipr.close()
+
+    def _create_vxlan(self, resource, specification):
+        switch = specification["switch"]
+        ipr = self._namespace(switch)
+        try:
+            dummy = self._link_by_name(ipr, f"{switch}-d0")
+            ifname = specification["interface"]
+            ipr.link(
+                "add",
+                ifname=ifname,
+                kind="vxlan",
+                vxlan_link=dummy["index"],
+                **(
+                    {"vxlan_local": specification["local_ipv4"]}
+                    if self.ipv4_underlay
+                    else {"vxlan_local6": specification["local_ipv6"]}
+                ),
+                vxlan_port=4789,
+                vxlan_id=specification["vni"],
+            )
+            vxlan = self._link_by_name(ipr, ifname)
+            bridge = self._link_by_name(
+                ipr, f"br_{specification['tenant']}_{switch}"
+            )
+            ipr.link(
+                "set",
+                index=vxlan["index"],
+                ifalias=self._resource_alias(resource),
+                master=bridge["index"],
+            )
+            ipr.link("set", index=vxlan["index"], state="up")
+            peer_addresses = (
+                "ipv4" if self.ipv4_underlay else "ipv6"
+            )
+            for peer in specification["peers"].values():
+                ipr.fdb(
+                    "append",
+                    ifindex=vxlan["index"],
+                    lladdr="00:00:00:00:00:00",
+                    dst=peer[peer_addresses],
+                    port=4789,
+                    vni=specification["vni"],
+                )
+        finally:
+            ipr.close()
+
+    def _configure_route(self, ipr, specification):
+        primary_interface = ipr.link_lookup(ifname=specification["interface"])[0]
+        ipr.route(
+            "add",
+            dst=specification["destination"],
+            gateway=specification["gateway_ipv4"],
+            oif=primary_interface,
+            priority=100,
+            proto=4,
+        )
+        ipr.route(
+            "add",
+            dst=specification["destination_ipv6"],
+            gateway=specification["gateway_ipv6"],
+            oif=primary_interface,
+            priority=100,
+            family=socket.AF_INET6,
+            proto=4,
+        )
+        for interface_name in specification["backup_interfaces"]:
+            interface = ipr.link_lookup(ifname=interface_name)[0]
+            ipr.route(
+                "add",
+                dst=specification["destination"],
+                oif=interface,
+                priority=200,
+                proto=4,
+            )
+            ipr.route(
+                "add",
+                dst=specification["destination_ipv6"],
+                oif=interface,
+                priority=200,
+                family=socket.AF_INET6,
+                proto=4,
+            )
+
+    def _delete_resource(self, resource, specification):
+        kind = resource.split(":", 1)[0]
+        if kind == "container":
+            name = specification.get("name", resource.split(":", 1)[1])
+            container = self.client.containers.get(name)
+            container.remove(force=True)
+            self.config["docker_containers"] = [
+                item for item in self.config["docker_containers"] if item.name != name
+            ]
+            return
+        if kind == "route":
+            ipr = self._namespace(specification["switch"])
+            try:
+                self._delete_routes(ipr, specification)
+            finally:
+                ipr.close()
+            return
+
+        if kind == "dummy":
+            switch = resource.split(":")[1]
+            names = [specification.get("interface", f"{switch}-d0")]
+        elif kind == "bridge":
+            switch = resource.split(":")[2]
+            names = [specification.get("interface", f"br_{resource.split(':')[1]}_{switch}")]
+        elif kind == "switch-link":
+            switch = specification.get(
+                "switch", specification.get("src", resource.split(":")[1])
+            )
+            names = [specification.get("src_interface", "")]
+        elif kind == "host-link":
+            switch = specification.get("switch")
+            names = [specification.get("switch_interface", "")]
+        elif kind == "vxlan":
+            switch = specification.get("switch")
+            names = [specification.get("interface", "")]
+        else:
+            raise ValueError(f"Unsupported resource type: {kind}")
+        ipr = self._namespace(switch)
+        try:
+            alias = self._resource_alias(resource)
+            while True:
+                owned_links = [
+                    link
+                    for link in ipr.get_links()
+                    if self._link_alias(link) == alias
+                ]
+                if not owned_links:
+                    break
+                ipr.link("del", index=owned_links[0]["index"])
+            for name in names:
+                link = self._link_by_name(ipr, name)
+                if link is not None:
+                    if self._link_alias(link) != alias:
+                        raise RuntimeError(
+                            f"Refusing to delete unowned interface {name!r}."
+                        )
+                    ipr.link("del", index=link["index"])
+        finally:
+            ipr.close()
+
+    def _delete_routes(self, ipr, specification):
+        for destination, family in (
+            (specification["destination"], socket.AF_INET),
+            (specification["destination_ipv6"], socket.AF_INET6),
+        ):
+            target = ipaddress.ip_interface(destination)
+            for route in ipr.get_routes(family=family):
+                if (
+                    route.get_attr("RTA_DST") == str(target.ip)
+                    and route["dst_len"] == target.network.prefixlen
+                    and route.get_attr("RTA_PRIORITY") in (100, 200)
+                    and route["proto"] == 4
+                ):
+                    route_kwargs = {
+                        "dst": destination,
+                        "priority": route.get_attr("RTA_PRIORITY"),
+                        "family": family,
+                        "proto": 4,
+                    }
+                    gateway = route.get_attr("RTA_GATEWAY")
+                    output_interface = route.get_attr("RTA_OIF")
+                    if gateway:
+                        route_kwargs["gateway"] = gateway
+                    if output_interface:
+                        route_kwargs["oif"] = output_interface
+                    ipr.route("del", **route_kwargs)
     
 
 if __name__ == "__main__":
