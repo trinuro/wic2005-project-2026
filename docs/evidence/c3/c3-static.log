@@ -1,0 +1,115 @@
+[+] Built S1 , ID: 99ce8910
+[+] Built S2 , ID: 0ddac538
+[+] Built S3 , ID: a1c9d93e
+[+] Built csnet-PC1 , ID: b161e4ca
+[+] Built csnet-PC2 , ID: ca4a4117
+[+] Built csnet-PC3 , ID: a71ce95e
+[+] Built grab-PC1 , ID: 42c49620
+[+] Built grab-PC2 , ID: 5bdf0bee
+[+] Built CAM1 , ID: afd52c6d
+[+] Built DOOR1 , ID: fe4cb6e4
+[+] Allocated 10.0.0.1 and 2001:2616::1 to dummy int of S1
+[+] Allocated 10.0.0.2 and 2001:2616::2 to dummy int of S2
+[+] Allocated 10.0.0.3 and 2001:2616::3 to dummy int of S3
+[+] Created bridge br_csnet_S1 for tenant csnet in switch S1
+[+] Created bridge br_grab_S1 for tenant grab in switch S1
+[+] Created bridge br_building_S1 for tenant building in switch S1
+[+] Created bridge br_csnet_S2 for tenant csnet in switch S2
+[+] Created bridge br_grab_S2 for tenant grab in switch S2
+[+] Created bridge br_building_S2 for tenant building in switch S2
+[+] Created bridge br_csnet_S3 for tenant csnet in switch S3
+[+] Created bridge br_grab_S3 for tenant grab in switch S3
+[+] Created bridge br_building_S3 for tenant building in switch S3
+[+] Created veth pair v0-S2 and v0-S1
+[+] Set veth interfaces to respective hosts
+[+] Set IP address on each host
+[+] Created veth pair v1-S3 and v1-S1
+[+] Set veth interfaces to respective hosts
+[+] Set IP address on each host
+[+] Created veth pair v2-S2 and v2-S3
+[+] Set veth interfaces to respective hosts
+[+] Set IP address on each host
+[+] Created veth pair v3-S1 and v3-csnet-PC1
+[+] Created link from csnet-PC1 to bridge on S1
+[+] Created veth pair v4-S2 and v4-csnet-PC2
+[+] Created link from csnet-PC2 to bridge on S2
+[+] Created veth pair v5-S3 and v5-csnet-PC3
+[+] Created link from csnet-PC3 to bridge on S3
+[+] Created veth pair v6-S1 and v6-grab-PC1
+[+] Created link from grab-PC1 to bridge on S1
+[+] Created veth pair v7-S2 and v7-grab-PC2
+[+] Created link from grab-PC2 to bridge on S2
+[+] Created veth pair v8-S1 and v8-CAM1
+[+] Created link from CAM1 to bridge on S1
+[+] Created veth pair v9-S3 and v9-DOOR1
+[+] Created link from DOOR1 to bridge on S3
+[+] Created VXLAN tunnel vxl_csnetS1
+[+] Created new fdb entry on S1 to 10.0.0.2/32
+[+] Created new fdb entry on S1 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_grabS1
+[+] Created new fdb entry on S1 to 10.0.0.2/32
+[+] Created new fdb entry on S1 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_buildingS1
+[+] Created new fdb entry on S1 to 10.0.0.2/32
+[+] Created new fdb entry on S1 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_csnetS2
+[+] Created new fdb entry on S2 to 10.0.0.1/32
+[+] Created new fdb entry on S2 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_grabS2
+[+] Created new fdb entry on S2 to 10.0.0.1/32
+[+] Created new fdb entry on S2 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_buildingS2
+[+] Created new fdb entry on S2 to 10.0.0.1/32
+[+] Created new fdb entry on S2 to 10.0.0.3/32
+[+] Created VXLAN tunnel vxl_csnetS3
+[+] Created new fdb entry on S3 to 10.0.0.1/32
+[+] Created new fdb entry on S3 to 10.0.0.2/32
+[+] Created VXLAN tunnel vxl_grabS3
+[+] Created new fdb entry on S3 to 10.0.0.1/32
+[+] Created new fdb entry on S3 to 10.0.0.2/32
+[+] Created VXLAN tunnel vxl_buildingS3
+[+] Created new fdb entry on S3 to 10.0.0.1/32
+[+] Created new fdb entry on S3 to 10.0.0.2/32
+[+] Appended route from S1 to 10.0.0.2/32 via S2 (10.0.0.130/30)
+[+] Appended IPv6 route from S1 to 2001:2616::2/128 via S2 (2001:2616:0:1::2/64)
+[+] Appended backup routes to 10.0.0.2/32 via v1-S1
+[+] Appended backup routes to 2001:2616::2/128 via v1-S1
+[+] Appended route from S1 to 10.0.0.3/32 via S3 (10.0.0.134/30)
+[+] Appended IPv6 route from S1 to 2001:2616::3/128 via S3 (2001:2616:0:2::2/64)
+[+] Appended backup routes to 10.0.0.3/32 via v0-S1
+[+] Appended backup routes to 2001:2616::3/128 via v0-S1
+[+] Appended route from S2 to 10.0.0.1/32 via S1 (10.0.0.129/30)
+[+] Appended IPv6 route from S2 to 2001:2616::1/128 via S1 (2001:2616:0:1::1/64)
+[+] Appended backup routes to 10.0.0.1/32 via v2-S2
+[+] Appended backup routes to 2001:2616::1/128 via v2-S2
+[+] Appended route from S2 to 10.0.0.3/32 via S3 (10.0.0.137/30)
+[+] Appended IPv6 route from S2 to 2001:2616::3/128 via S3 (2001:2616:0:3::1/64)
+[+] Appended backup routes to 10.0.0.3/32 via v0-S2
+[+] Appended backup routes to 2001:2616::3/128 via v0-S2
+[+] Appended route from S3 to 10.0.0.1/32 via S1 (10.0.0.133/30)
+[+] Appended IPv6 route from S3 to 2001:2616::1/128 via S1 (2001:2616:0:2::1/64)
+[+] Appended backup routes to 10.0.0.1/32 via v2-S3
+[+] Appended backup routes to 2001:2616::1/128 via v2-S3
+[+] Appended route from S3 to 10.0.0.2/32 via S2 (10.0.0.138/30)
+[+] Appended IPv6 route from S3 to 2001:2616::2/128 via S2 (2001:2616:0:3::2/64)
+[+] Appended backup routes to 10.0.0.2/32 via v1-S3
+[+] Appended backup routes to 2001:2616::2/128 via v1-S3
+[+] Dump running config to config/running_config.txt
+PASS IPv4 target check csnet-PC2 -> csnet-PC3 (10.16.0.3) | 5/5 replies | 0% loss | mean RTT 0.407 ms
+PASS IPv4 allow csnet-PC1 -> csnet-PC2 (10.16.0.2) | 5/5 replies | 0% loss | mean RTT 0.238 ms
+PASS IPv4 block csnet-PC1 -> csnet-PC3 (10.16.0.3) | 0/5 replies | 100% loss | mean RTT unavailable
+PASS IPv6 target check csnet-PC2 -> csnet-PC3 (fd00:2616::3) | 5/5 replies | 0% loss | mean RTT 0.300 ms
+PASS IPv6 allow csnet-PC1 -> csnet-PC2 (fd00:2616::2) | 5/5 replies | 0% loss | mean RTT 0.433 ms
+PASS IPv6 block csnet-PC1 -> csnet-PC3 (fd00:2616::3) | 0/5 replies | 100% loss | mean RTT unavailable
+[+] Removing containers...
+[+] Removed csnet-PC3
+[+] Removed csnet-PC1
+[+] Removed S2
+[+] Removed S1
+[+] Removed S3
+[+] Removed csnet-PC2
+[+] Removed grab-PC1
+[+] Removed grab-PC2
+[+] Removed CAM1
+[+] Removed DOOR1
+[+] Successfully removed the network
