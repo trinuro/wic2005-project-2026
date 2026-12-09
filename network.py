@@ -374,6 +374,20 @@ class Network:
             # Enable all interfaces
             ipr_switch.link('set', index=new_name_switch_veth, state='up')
             ipr_end_host.link('set', index=new_name_host_veth, state='up')
+
+            # C6: record which switch-side port each host ended up on, so later
+            # stages (ACL enforcement) can scope rules to one host without
+            # recomputing veth-index arithmetic. Mirrors s2s_detailed below.
+            # NB: the 'connections' parameter here is the host-to-switch LIST,
+            # not the connections dict, so we go back to config for this.
+            config["teras:connections"].setdefault("h2s_detailed", [])
+            config["teras:connections"]["h2s_detailed"].append({
+                "host": host_device,
+                "switch": switch_device,
+                "tenant": tenant_host_belong_to,
+                "switch_port": switch_veth_name,
+                "host_port": host_veth_name,
+            })
             next_veth_index += 1
             print(f"[+] Created link from {host_device} to bridge on {switch_device}")
         return next_veth_index
@@ -541,6 +555,13 @@ class Network:
             self._configure_bridge()
             next_veth_index = self._configure_s2s_veth(switch_to_switch)
             self._configure_h2s_veth(host_to_switch, next_veth_index)
+
+            # C6: enforce config/intent.yaml's acls list (previously parsed
+            # but never applied). Must run after h2s veths exist (it needs
+            # h2s_detailed) and before teardown is possible.
+            from acl_enforce import apply_acls
+            apply_acls(self.config, self.client)
+
             self._configure_vxlan(ipv4_underlay)
             self._append_routes_to_switch()
             self.dump_running_config()
