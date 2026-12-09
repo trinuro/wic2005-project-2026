@@ -169,3 +169,35 @@ When `python main.py --static` runs, `Network` executes the following sequence:
 4. **Uniform tenant presence across all switches**: Every switch gets a bridge and VXLAN interface for every tenant, regardless of whether hosts for that tenant are connected to that switch.
 5. **Pure L2 per tenant (for now)**: Hosts within a tenant communicate at Layer 2 over a single bridged VXLAN segment; there is no inter-tenant or L3 gateway routing yet.
 6. **Unique names & ephemeral process-bound lifecycle**: All switch and host `name` values must be globally unique across Docker containers on the host, and the network lives for the duration of `main.py` until `Exit [y/n]?` triggers `shutdown()`.
+
+## 7. C4 Safe Change Pipeline
+
+`main.py --reconcile` uses `change_pipeline.py` instead of calling the legacy
+bulk builder. It validates the intent once before creating the Docker/Netlink
+interface, derives a canonical desired resource map, and compares it with a
+fresh observation. The ordered plan covers labeled containers, dummy interfaces,
+tenant bridges, veth links, VXLAN interfaces and FDB peers, and static routes.
+
+The operator must approve each plan. Immediately before applying, the pipeline
+observes the runtime again and rejects a stale plan. Each planned resource is
+created, updated, or removed with Docker SDK and pyroute2 calls. An empty plan
+causes no API calls. After applying, a new observation is compared with desired
+state; missing or changed resources are reported. The CLI keeps the network
+alive for another plan/apply/verify cycle, and removes containers only when the
+operator exits.
+
+Only resources labeled or aliased as managed by the C4 path are observed and
+reconciled. The legacy `--static` builder remains available but its unlabeled
+resources are not adopted by `--reconcile`. Runtime validation requires the
+IETF YANG modules documented in [YANG/README.md](../YANG/README.md).
+
+### FastAPI interface
+
+`api.py` exposes plan creation, plan retrieval, explicit plan approval and
+application, and runtime verification over HTTP. It calls the same
+`ChangePipeline` as the CLI rather than exposing raw Docker or pyroute2
+operations. FastAPI serves interactive documentation at `/docs` and an
+OpenAPI document at `/openapi.json`; the generated schema is also checked in
+at [openapi.json](openapi.json). The development server binds to localhost by
+default and has no authentication, so it must not be exposed to an untrusted
+network.
