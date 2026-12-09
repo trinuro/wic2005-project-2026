@@ -96,6 +96,9 @@ class Network:
         self.client = docker.from_env()
         self.ipr_host = pyroute2.IPRoute()
         self.ipv4_underlay = True
+        # Keep the ACL object so shutdown can remove the OVS bridges it created.
+        self.access_control = None
+        self._static_build_started = False
 
     @classmethod
     def from_validated_config(cls, config: dict):
@@ -118,7 +121,8 @@ class Network:
             #output = subprocess.run(["docker", "run", "--network=none", "--name", host, "-dit", "alpine:latest"], capture_output=True, text=True)
             try:
                 if host_type in ("switch", "bridge"):
-                    container = client.containers.run("alpine:latest", network="none", sysctls={"net.ipv4.ip_forward":1, "net.ipv6.conf.all.forwarding":1}, name=host, detach=True, tty=True, remove=True)
+                    # Add cap_add=["NET_ADMIN"] if host == "S1" else [], line give S1 an admin role for test, allow S1 to change network interfaces during the C5 test.
+                    container = client.containers.run("alpine:latest", network="none", cap_add=["NET_ADMIN"] if host == "S1" else [], sysctls={"net.ipv4.ip_forward":1, "net.ipv6.conf.all.forwarding":1}, name=host, detach=True, tty=True, remove=True)
                 elif host_type in "host":
                     container = client.containers.run("alpine:latest", network="none", name=host, detach=True, tty=True, remove=True)
                 else:
@@ -342,33 +346,36 @@ class Network:
                 if host_device in hosts:
                     tenant_host_belong_to = tenant
 
-            # create veth pair
+            # Check both containers first to avoid making a link for a stopped container.
+            switch_pid = client.containers.get(switch_device).attrs["State"]["Pid"]
+            host_pid = client.containers.get(host_device).attrs["State"]["Pid"]
+            if not switch_pid or not host_pid:
+                raise RuntimeError(f"Both {host_device} and {switch_device} must be running.")
+
             switch_veth_name = f"v{index}-{switch_device}"
             host_veth_name = f"v{index}-{host_device}"
-            #print(f"Creating {switch_veth_name} and {host_veth_name}")
-            ipr_host.link("add", ifname=switch_veth_name, kind="veth", peer=host_veth_name)
-            host_veth, switch_veth = ipr_host.poll(ipr_host.link, 'dump', timeout=10, ifname=lambda x:x in (switch_veth_name, host_veth_name))
-            print(f"[+] Created veth pair {switch_veth_name} and {host_veth_name}")
+            # Traffic must go through OVS for the OpenFlow rules to work.
+            if self.access_control and self.access_control.uses_openflow(host_device):
+                self.access_control.create_openflow_link(
+                    ipr_host, index, host_device, host_veth_name, switch_veth_name
+                )
+            else:
+                ipr_host.link("add", ifname=switch_veth_name, kind="veth", peer=host_veth_name)
+                print(f"[+] Created veth pair {switch_veth_name} and {host_veth_name}")
+            # Find each end by name because OVS uses two veth pairs.
+            host_index, = ipr_host.link_lookup(ifname=host_veth_name)
+            switch_index, = ipr_host.link_lookup(ifname=switch_veth_name)
 
-
-            try:
-                switch_pid = client.containers.get(switch_device).attrs["State"]["Pid"]
-                host_pid = client.containers.get(host_device).attrs["State"]["Pid"]
-                #print(src_pid, dst_pid)
-            except docker.errors.NotFound as e:
-                print(f"[!] Docker container is not found! {str(e)}")
-                return
-            except docker.errors.APIError as e:
-                print(f"[!] Docker API error. Are you running as root? {str(e)}")
+            ipr_host.link('set', index=host_index, net_ns_fd=f"/proc/{host_pid}/ns/net")
+            ipr_host.link('set', index=switch_index, net_ns_fd=f"/proc/{switch_pid}/ns/net")
+            # The port is now in the switch namespace. Add the ACL before it goes up.
+            if self.access_control:
+                self.access_control.apply_static(host_device, switch_pid, switch_veth_name)
 
             # Get access to the namespace
             ipr_end_host = pyroute2.IPRoute(netns=f"/proc/{host_pid}/ns/net")
             ipr_switch = pyroute2.IPRoute(netns=f"/proc/{switch_pid}/ns/net")
 
-            # Connect veth to host
-            ipr_host.link('set', index=host_veth['index'], net_ns_fd=f"/proc/{host_pid}/ns/net")
-            # connect veth to br interface in switch
-            ipr_host.link('set', index=switch_veth['index'], net_ns_fd=f"/proc/{switch_pid}/ns/net")
             new_name_switch_veth = ipr_switch.get_links(ifname=switch_veth_name)[0]
             br_ifname = f"br_{tenant_host_belong_to}_{switch_device}"
             #print(br_ifname)
@@ -532,21 +539,41 @@ class Network:
         containers = {
             container.id: container for container in config["docker_containers"]
         }
-        managed_containers = self.client.containers.list(
-            all=True, filters={"label": "teras.managed=true"}
-        )
-        containers.update(
-            {container.id: container for container in managed_containers}
-        )
-        asyncio.run(self._shutdown_all(list(containers.values())))
+        # Leave C4 containers alone when a static run ends.
+        if not self._static_build_started:
+            managed_containers = self.client.containers.list(
+                all=True, filters={"label": "teras.managed=true"}
+            )
+            containers.update({container.id: container for container in managed_containers})
+        try:
+            # Stopping Docker containers leaves the OVS bridge on the host.
+            if self.access_control:
+                self.access_control.close(self.ipr_host)
+        finally:
+            # Stop the containers even if OVS cleanup fails.
+            asyncio.run(self._shutdown_all(list(containers.values())))
 
         print(f"[+] Successfully removed the network")
 
-    def build_static(self, ipv4_underlay: bool = True):
+    def build_static(self, ipv4_underlay: bool = True, *, acl_mode: str | None = None) -> bool:
+        """Build the topology, returning whether it is ready for probes or monitoring."""
         config = self.config
         
         try:
+            # Old containers can give the next build the wrong count.
+            if config["docker_containers"]:
+                raise RuntimeError("This Network already has containers. Use a fresh instance.")
+            # Keep cleanup limited to this run even if the ACL check fails.
+            self._static_build_started = True
+            # Check the rules and tools before starting any containers.
+            if acl_mode is not None:
+                from access_control import AccessControl
+
+                self.access_control = AccessControl(config, acl_mode)
             self.setup()
+            # setup() can stop early. Check the count before looking up containers by name.
+            if len(config["docker_containers"]) != len(config["container_names"]):
+                raise RuntimeError("Could not create all static topology containers.")
             self._configure_dummy()
             
             host_to_switch = []
@@ -564,13 +591,19 @@ class Network:
             
             self._configure_bridge()
             next_veth_index = self._configure_s2s_veth(switch_to_switch)
-            self._configure_h2s_veth(host_to_switch, next_veth_index)
+            # Stop here if a link failed so tests and monitoring use a complete network.
+            if next_veth_index is None:
+                raise RuntimeError("Could not configure the switch links.")
+            if self._configure_h2s_veth(host_to_switch, next_veth_index) is None:
+                raise RuntimeError("Could not configure the host links.")
             self._configure_vxlan(ipv4_underlay)
             self._append_routes_to_switch()
             self.dump_running_config()
+            return True
 
         except Exception as e:
             traceback.print_exception(e)
+            return False
 
     @staticmethod
     def _resource_alias(resource: str) -> str:
