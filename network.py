@@ -396,6 +396,17 @@ class Network:
             # Enable all interfaces
             ipr_switch.link('set', index=new_name_switch_veth, state='up')
             ipr_end_host.link('set', index=new_name_host_veth, state='up')
+
+            # C6: record which switch-side port each host ended up on
+            config["teras:connections"].setdefault("h2s_detailed", [])
+            config["teras:connections"]["h2s_detailed"].append({
+                "host": host_device,
+                "switch": switch_device,
+                "tenant": tenant_host_belong_to,
+                "switch_port": switch_veth_name,
+                "host_port": host_veth_name,
+            })
+
             next_veth_index += 1
             print(f"[+] Created link from {host_device} to bridge on {switch_device}")
         return next_veth_index
@@ -596,6 +607,11 @@ class Network:
                 raise RuntimeError("Could not configure the switch links.")
             if self._configure_h2s_veth(host_to_switch, next_veth_index) is None:
                 raise RuntimeError("Could not configure the host links.")
+
+            # C6: enforce the acls list (needs h2s_detailed from the step above)
+            from acl_enforce import apply_acls
+            apply_acls(self.config, self.client)
+
             self._configure_vxlan(ipv4_underlay)
             self._append_routes_to_switch()
             self.dump_running_config()
