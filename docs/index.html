@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teras Hub — design overview</title>
+<style>
+:root{color-scheme:light dark}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;max-width:820px;margin:0 auto;padding:32px 20px;line-height:1.6;color:#2C2C2A;background:#fff}
+h1{font-size:24px;font-weight:600;margin:0 0 4px} h2{font-size:18px;font-weight:600;margin:32px 0 8px}
+.sub{color:#5F5E5A;margin:0 0 24px} a{color:#185FA5}
+figure{margin:0;border:1px solid #D3D1C7;border-radius:12px;padding:16px}
+@media (prefers-color-scheme:dark){body{background:#1a1a19;color:#F1EFE8}.sub{color:#B4B2A9}a{color:#85B7EB}figure{border-color:#444441}}
+@media print{body{max-width:none;padding:0}figure{border:none}}
+</style></head><body>
+<h1>Teras Hub — design overview</h1>
+<p class="sub">WIC2005 mini-project · multi-tenant overlay network on Docker</p>
+<figure>
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 680 610" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+<title>Teras Hub one-page design</title>
+<desc>Intent in YAML is checked by YANG and run by main.py or api.py; the control plane (pipeline, ACLs, access control, monitor) builds a data plane of three Docker switches in a full mesh with VXLAN tenant overlays, nftables ACLs on each switch, and hosts.</desc>
+<style>
+.t{font-size:14px;font-weight:600;fill:#2C2C2A}
+.s{font-size:12px;fill:#5F5E5A}
+.gray rect{fill:#F1EFE8;stroke:#888780}
+.teal rect{fill:#E1F5EE;stroke:#0F6E56}.teal .t{fill:#085041}.teal .s{fill:#0F6E56}
+.coral rect{fill:#FAECE7;stroke:#993C1D}.coral .t{fill:#712B13}.coral .s{fill:#993C1D}
+.zone{fill:none;stroke:#B4B2A9;stroke-dasharray:5 4}
+.arr{stroke:#888780;stroke-width:1.5;fill:none}
+@media (prefers-color-scheme: dark){
+.t{fill:#F1EFE8}.s{fill:#B4B2A9}
+.gray rect{fill:#2C2C2A;stroke:#888780}
+.teal rect{fill:#085041;stroke:#5DCAA5}.teal .t{fill:#E1F5EE}.teal .s{fill:#9FE1CB}
+.coral rect{fill:#712B13;stroke:#F0997B}.coral .t{fill:#FAECE7}.coral .s{fill:#F5C4B3}
+.zone{stroke:#5F5E5A}}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="gray"><rect x="40" y="20" width="170" height="56" rx="8" stroke-width="0.5"/><text class="t" x="125.0" y="38.0" text-anchor="middle" dominant-baseline="central">Intent</text><text class="s" x="125.0" y="58.0" text-anchor="middle" dominant-baseline="central">intent.yaml · C1</text></g>
+<g class="gray"><rect x="255" y="20" width="170" height="56" rx="8" stroke-width="0.5"/><text class="t" x="340.0" y="38.0" text-anchor="middle" dominant-baseline="central">YANG check</text><text class="s" x="340.0" y="58.0" text-anchor="middle" dominant-baseline="central">teras.yang · C1</text></g>
+<g class="gray"><rect x="470" y="20" width="170" height="56" rx="8" stroke-width="0.5"/><text class="t" x="555.0" y="38.0" text-anchor="middle" dominant-baseline="central">Run</text><text class="s" x="555.0" y="58.0" text-anchor="middle" dominant-baseline="central">main.py / api.py · C4</text></g>
+<line x1="210" y1="48" x2="253" y2="48" class="arr" marker-end="url(#a)"/>
+<line x1="425" y1="48" x2="468" y2="48" class="arr" marker-end="url(#a)"/>
+<line x1="555" y1="76" x2="555" y2="104" class="arr" marker-end="url(#a)"/>
+<rect class="zone" x="40" y="106" width="600" height="130" rx="12" stroke-width="0.5"/>
+<text class="t" x="56" y="129">Control plane</text>
+<text class="s" x="160" y="129">network.py · Docker SDK + pyroute2</text>
+<g class="teal"><rect x="56" y="144" width="130" height="76" rx="8" stroke-width="0.5"/><text class="t" x="121.0" y="162.0" text-anchor="middle" dominant-baseline="central">Pipeline · C4</text><text class="s" x="121.0" y="182.0" text-anchor="middle" dominant-baseline="central">plan, approve,</text><text class="s" x="121.0" y="202.0" text-anchor="middle" dominant-baseline="central">apply, verify</text></g>
+<g class="coral"><rect x="202" y="144" width="130" height="76" rx="8" stroke-width="0.5"/><text class="t" x="267.0" y="162.0" text-anchor="middle" dominant-baseline="central">ACLs · C6</text><text class="s" x="267.0" y="182.0" text-anchor="middle" dominant-baseline="central">nftables drop</text><text class="s" x="267.0" y="202.0" text-anchor="middle" dominant-baseline="central">at source port</text></g>
+<g class="teal"><rect x="348" y="144" width="130" height="76" rx="8" stroke-width="0.5"/><text class="t" x="413.0" y="162.0" text-anchor="middle" dominant-baseline="central">Access · C3</text><text class="s" x="413.0" y="182.0" text-anchor="middle" dominant-baseline="central">tc flower or</text><text class="s" x="413.0" y="202.0" text-anchor="middle" dominant-baseline="central">OpenFlow (OVS)</text></g>
+<g class="teal"><rect x="494" y="144" width="130" height="76" rx="8" stroke-width="0.5"/><text class="t" x="559.0" y="162.0" text-anchor="middle" dominant-baseline="central">Monitor · C5</text><text class="s" x="559.0" y="182.0" text-anchor="middle" dominant-baseline="central">watches VXLAN</text><text class="s" x="559.0" y="202.0" text-anchor="middle" dominant-baseline="central">auto-repair ×2</text></g>
+<line x1="340" y1="236" x2="340" y2="262" class="arr" marker-end="url(#a)"/>
+<rect class="zone" x="40" y="264" width="600" height="290" rx="12" stroke-width="0.5"/>
+<text class="t" x="56" y="287">Data plane</text>
+<text class="s" x="140" y="287">Docker containers on one Linux host · C2</text>
+<path d="M145 344 L145 322 L535 322 L535 344" class="arr"/>
+<line x1="220" y1="378" x2="265" y2="378" class="arr"/>
+<line x1="415" y1="378" x2="460" y2="378" class="arr"/>
+<text class="s" x="340" y="314" text-anchor="middle">full-mesh underlay · VXLAN UDP/4789</text>
+<g class="gray"><rect x="70" y="344" width="150" height="92" rx="8" stroke-width="0.5"/><text class="t" x="145" y="364" text-anchor="middle" dominant-baseline="central">Switch S1</text><text class="s" x="145" y="384" text-anchor="middle" dominant-baseline="central">bridges + VXLAN</text></g>
+<g class="coral"><rect x="82" y="400" width="126" height="24" rx="4" stroke-width="0.5"/><text class="s" x="145.0" y="412.0" text-anchor="middle" dominant-baseline="central">nft acl_enforce</text></g>
+<line x1="145" y1="436" x2="145" y2="462" class="arr"/>
+<g class="gray"><rect x="265" y="344" width="150" height="92" rx="8" stroke-width="0.5"/><text class="t" x="340" y="364" text-anchor="middle" dominant-baseline="central">Switch S2</text><text class="s" x="340" y="384" text-anchor="middle" dominant-baseline="central">bridges + VXLAN</text></g>
+<g class="coral"><rect x="277" y="400" width="126" height="24" rx="4" stroke-width="0.5"/><text class="s" x="340.0" y="412.0" text-anchor="middle" dominant-baseline="central">nft acl_enforce</text></g>
+<line x1="340" y1="436" x2="340" y2="462" class="arr"/>
+<g class="gray"><rect x="460" y="344" width="150" height="92" rx="8" stroke-width="0.5"/><text class="t" x="535" y="364" text-anchor="middle" dominant-baseline="central">Switch S3</text><text class="s" x="535" y="384" text-anchor="middle" dominant-baseline="central">bridges + VXLAN</text></g>
+<g class="coral"><rect x="472" y="400" width="126" height="24" rx="4" stroke-width="0.5"/><text class="s" x="535.0" y="412.0" text-anchor="middle" dominant-baseline="central">nft acl_enforce</text></g>
+<line x1="535" y1="436" x2="535" y2="462" class="arr"/>
+<g class="gray"><rect x="70" y="462" width="150" height="52" rx="8" stroke-width="0.5"/><text class="s" x="145.0" y="478.0" text-anchor="middle" dominant-baseline="central">csnet-PC1 · grab-PC1</text><text class="s" x="145.0" y="498.0" text-anchor="middle" dominant-baseline="central">CAM1</text></g>
+<g class="gray"><rect x="265" y="462" width="150" height="52" rx="8" stroke-width="0.5"/><text class="s" x="340.0" y="478.0" text-anchor="middle" dominant-baseline="central">csnet-PC2</text><text class="s" x="340.0" y="498.0" text-anchor="middle" dominant-baseline="central">grab-PC2</text></g>
+<g class="gray"><rect x="460" y="462" width="150" height="52" rx="8" stroke-width="0.5"/><text class="s" x="535.0" y="478.0" text-anchor="middle" dominant-baseline="central">csnet-PC3</text><text class="s" x="535.0" y="498.0" text-anchor="middle" dominant-baseline="central">DOOR1</text></g>
+<text class="s" x="340" y="536" text-anchor="middle">Tenants: csnet VNI 100 · grab VNI 101 · building VNI 102 — all reuse 10.16.0.0/24</text>
+<g class="coral"><rect x="40" y="574" width="14" height="14" rx="3" stroke-width="0.5"/></g><text class="s" x="62" y="585">Security (ACLs)</text>
+<g class="teal"><rect x="190" y="574" width="14" height="14" rx="3" stroke-width="0.5"/></g><text class="s" x="212" y="585">Control-plane module</text>
+<g class="gray"><rect x="370" y="574" width="14" height="14" rx="3" stroke-width="0.5"/></g><text class="s" x="392" y="585">Container / config</text>
+</svg>
+
+</figure>
+<h2>Decision records</h2>
+<ul>
+<li><a href="adr/c1.md">C1</a> — Intent as YAML validated by YANG</li>
+<li><a href="adr/c2.md">C2</a> — Docker containers + VXLAN overlays</li>
+<li><a href="adr/c3.md">C3</a> — Static tc vs OpenFlow ACL mechanism</li>
+<li><a href="adr/c4.md">C4</a> — Incremental plan / approve / apply pipeline</li>
+<li><a href="adr/c5.md">C5</a> — VXLAN auto-repair, limit 2 attempts</li>
+<li><a href="adr/c6.md">C6</a> — ACL policy: block-list, nftables at source port</li>
+</ul>
+</body></html>
