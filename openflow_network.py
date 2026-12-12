@@ -1,0 +1,488 @@
+import argparse
+import socket
+import traceback
+
+import docker
+import pyroute2
+
+from network import Network
+from openflow import (
+    ONOSController,
+    attach_port_to_ovs,
+    configure_ovs_bridge,
+    detach_port_from_ovs,
+    ensure_switch_image,
+    read_interface_mac,
+    switch_device_id,
+    switch_dpid,
+)
+
+
+class OpenFlowNetwork(Network):
+    """
+    OpenFlow-managed variant of Network using Alpine+OVS switch containers
+    controlled by an ONOS controller container.
+
+    Static <-> OpenFlow runtime conversion is explicitly disallowed.
+    """
+
+    def __init__(
+        self,
+        intent_file: str = "config/intent.yaml",
+        path_to_venv: str = ".env",
+        *,
+        validated_config: dict | None = None,
+        switch_image: str = "teras-ovs-switch:latest",
+    ):
+        super().__init__(
+            intent_file=intent_file,
+            path_to_venv=path_to_venv,
+            validated_config=validated_config,
+        )
+        self.switch_image = switch_image
+        '''self.controller = ONOSController(self.client)
+        self.switch_to_dpid: dict[str, str] = {}
+        self._openflow_build_started = False'''
+        self.controller = ONOSController(
+            self.client,
+            underlay_cfg=self.config["teras:underlay"],
+        )
+        self.switch_to_dpid: dict[str, str] = {}
+        self._openflow_build_started = False
+
+    def build_static(self, ipv4_underlay: bool = True, *, acl_mode: str | None = None) -> bool:
+        raise RuntimeError(
+            "OpenFlowNetwork cannot be built or converted into a static network."
+        )
+
+    def _validate_switch_connectivity(self, devices: list[dict], switch_to_switch: list[list[str]]) -> None:
+        """Verify the safe assumption: every switch has at least 1 link to another switch."""
+        if len(devices) <= 1:
+            return
+        degree = {d["name"]: 0 for d in devices}
+        for src, dst in switch_to_switch:
+            if src == dst or src not in degree or dst not in degree:
+                raise ValueError(f"Invalid switch-to-switch link: {src!r} <-> {dst!r}")
+            degree[src] += 1
+            degree[dst] += 1
+
+        isolated = [sw for sw, deg in degree.items() if deg < 1]
+        if isolated:
+            raise ValueError(
+                f"Every switch must have at least 1 link to another switch. Isolated: {isolated}"
+            )
+
+    '''def setup(self):
+        """Start Alpine+OVS switch containers (on mgmt net) and Alpine hosts (net=none)."""
+        client, config = self.client, self.config
+
+        ensure_switch_image(client, self.switch_image)
+
+        container_names = []
+        for d in config["teras:underlay"]["devices"]:
+            container_names.append((d["type"], d["name"]))
+
+        for t in config["teras:tenants"]:
+            for h in t["hosts"]:
+                container_names.append(("host", h["name"]))
+
+        config["container_names"] = container_names
+
+        for host_type, host in container_names:
+            try:
+                if host_type in ("switch", "bridge"):
+                    container = client.containers.run(
+                        self.switch_image,
+                        network=self.controller.mgmt_network_name,
+                        privileged=True,
+                        sysctls={
+                            "net.ipv4.ip_forward": 1,
+                            "net.ipv6.conf.all.forwarding": 1,
+                        },
+                        name=host,
+                        detach=True,
+                        tty=True,
+                        remove=True,
+                        labels={
+                            "teras.managed": "true",
+                            "teras.role": "switch",
+                            "teras.resource": f"container:{host}",
+                            "teras.kind": host_type,
+                            "teras.mode": "openflow",
+                        },
+                    )
+                elif host_type == "host":
+                    container = client.containers.run(
+                        "alpine:latest",
+                        network="none",
+                        name=host,
+                        detach=True,
+                        tty=True,
+                        remove=True,
+                        labels={
+                            "teras.managed": "true",
+                            "teras.role": "host",
+                            "teras.resource": f"container:{host}",
+                            "teras.kind": "host",
+                            "teras.mode": "openflow",
+                        },
+                    )
+                else:
+                    raise ValueError(f"{host_type!r} not defined!")
+            except docker.errors.APIError as exc:
+                raise RuntimeError(f"Docker API error creating {host!r}: {exc}") from exc
+
+            config["docker_containers"].append(container)
+            print(f"[+] Built {host} ({host_type}), ID: {container.id[:8]}")'''
+    def setup(self):
+        """Start Alpine+OVS switches (dual-stack underlay) and Alpine hosts (net=none)."""
+        client, config = self.client, self.config
+
+        ensure_switch_image(client, self.switch_image)
+
+        container_names = []
+        for d in config["teras:underlay"]["devices"]:
+            container_names.append((d["type"], d["name"]))
+
+        for t in config["teras:tenants"]:
+            for h in t["hosts"]:
+                container_names.append(("host", h["name"]))
+
+        config["container_names"] = container_names
+        devices_by_name = {d["name"]: d for d in config["teras:underlay"]["devices"]}
+        switch_idx = 0
+
+        for host_type, host in container_names:
+            try:
+                if host_type in ("switch", "bridge"):
+                    # .1 = gateway, .2 = ONOS controller, .3+ = switches
+                    sw_v4 = str(self.controller.mgmt_v4_net.network_address + 3 + switch_idx)
+                    sw_v6 = str(self.controller.mgmt_v6_net.network_address + 3 + switch_idx)
+                    switch_idx += 1
+
+                    networking_config = client.api.create_networking_config(
+                        {
+                            self.controller.mgmt_network_name: client.api.create_endpoint_config(
+                                ipv4_address=sw_v4,
+                                ipv6_address=sw_v6,
+                            )
+                        }
+                    )
+                    host_config = client.api.create_host_config(
+                        privileged=True,
+                        auto_remove=True,
+                        sysctls={
+                            "net.ipv4.ip_forward": 1,
+                            "net.ipv6.conf.all.forwarding": 1,
+                        },
+                    )
+                    created = client.api.create_container(
+                        image=self.switch_image,
+                        name=host,
+                        tty=True,
+                        host_config=host_config,
+                        networking_config=networking_config,
+                        labels={
+                            "teras.managed": "true",
+                            "teras.role": "switch",
+                            "teras.resource": f"container:{host}",
+                            "teras.kind": host_type,
+                            "teras.mode": "openflow",
+                        },
+                    )
+                    container = client.containers.get(created["Id"])
+                    container.start()
+                    container.reload()
+
+                    devices_by_name[host]["mgmt_ipv4"] = sw_v4
+                    devices_by_name[host]["mgmt_ipv6"] = sw_v6
+                    print(f"[+] Built {host} ({host_type}) [{sw_v4}, {sw_v6}], ID: {container.id[:8]}")
+
+                elif host_type == "host":
+                    container = client.containers.run(
+                        "alpine:latest",
+                        network="none",
+                        name=host,
+                        detach=True,
+                        tty=True,
+                        remove=True,
+                        labels={
+                            "teras.managed": "true",
+                            "teras.role": "host",
+                            "teras.resource": f"container:{host}",
+                            "teras.kind": "host",
+                            "teras.mode": "openflow",
+                        },
+                    )
+                    print(f"[+] Built {host} ({host_type}), ID: {container.id[:8]}")
+                else:
+                    raise ValueError(f"{host_type!r} not defined!")
+            except docker.errors.APIError as exc:
+                raise RuntimeError(f"Docker API error creating {host!r}: {exc}") from exc
+
+            config["docker_containers"].append(container)
+
+    def _configure_ovs_switches(self) -> None:
+        devices = self.config["teras:underlay"]["devices"]
+        self.switch_to_dpid.clear()
+        for idx, device in enumerate(devices, start=1):
+            sw_name = device["name"]
+            dpid = switch_dpid(idx)
+            device_id = switch_device_id(idx)
+            container = self.client.containers.get(sw_name)
+
+            configure_ovs_bridge(
+                container,
+                dpid=dpid,
+                controller_ip=self.controller.controller_ip,
+                openflow_port=self.controller.openflow_port,
+            )
+            self.switch_to_dpid[sw_name] = device_id
+            device["dpid"] = device_id
+            print(f"[+] Configured OVS br0 on {sw_name} (DPID {device_id})")
+
+    def _configure_of_s2s_veth(
+        self, connections: list[list[str]], previous_veth_index: int = 0
+    ) -> int:
+        ipr_host, config, client = self.ipr_host, self.config, self.client
+        config["teras:connections"].setdefault("s2s_detailed", [])
+        next_veth_index = previous_veth_index
+
+        for i, (src, dst) in enumerate(connections):
+            index = previous_veth_index + i
+            src_veth_name = f"v{index}-{src}"
+            dst_veth_name = f"v{index}-{dst}"
+
+            try:
+                ipr_host.link("add", ifname=src_veth_name, kind="veth", peer=dst_veth_name)
+            except pyroute2.netlink.exceptions.NetlinkError as exc:
+                if exc.code == 17:
+                    ipr_host.link("del", index=ipr_host.link_lookup(ifname=src_veth_name)[0])
+                    ipr_host.link("add", ifname=src_veth_name, kind="veth", peer=dst_veth_name)
+                else:
+                    raise
+
+            dst_veth, src_veth = ipr_host.poll(
+                ipr_host.link,
+                "dump",
+                timeout=10,
+                ifname=lambda x: x in (src_veth_name, dst_veth_name),
+            )
+
+            src_container = client.containers.get(src)
+            dst_container = client.containers.get(dst)
+            src_pid = src_container.attrs["State"]["Pid"]
+            dst_pid = dst_container.attrs["State"]["Pid"]
+
+            ipr_host.link("set", index=src_veth["index"], net_ns_fd=f"/proc/{src_pid}/ns/net")
+            ipr_host.link("set", index=dst_veth["index"], net_ns_fd=f"/proc/{dst_pid}/ns/net")
+
+            alias = self._resource_alias(f"switch-link:{src}:{dst}")
+            for pid, container, ifname in (
+                (src_pid, src_container, src_veth_name),
+                (dst_pid, dst_container, dst_veth_name),
+            ):
+                ipr_sw = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
+                try:
+                    link = ipr_sw.get_links(ifname=ifname)[0]
+                    ipr_sw.link("set", index=link["index"], ifalias=alias)
+                    ipr_sw.link("set", index=link["index"], state="up")
+                finally:
+                    ipr_sw.close()
+                attach_port_to_ovs(container, ifname)
+
+            config["teras:connections"]["s2s_detailed"].append(
+                {
+                    "src": src,
+                    "dst": dst,
+                    "src_int_name": src_veth_name,
+                    "dst_int_name": dst_veth_name,
+                }
+            )
+            next_veth_index += 1
+            print(f"[+] Wired OpenFlow switch link {src}:{src_veth_name} <-> {dst}:{dst_veth_name}")
+
+        return next_veth_index
+
+    def _configure_of_h2s_veth(
+        self, connections: list[list[str]], previous_veth_index: int = 0
+    ) -> int:
+        config, ipr_host, client = self.config, self.ipr_host, self.client
+        switch_list = [d["name"] for d in config["teras:underlay"]["devices"]]
+
+        host_tenant: dict[str, str] = {}
+        host_ipv4: dict[str, str] = {}
+        host_ipv6: dict[str, str] = {}
+        for tenant in config["teras:tenants"]:
+            for h in tenant["hosts"]:
+                host_tenant[h["name"]] = tenant["name"]
+                host_ipv4[h["name"]] = h["ipv4_address"]
+                host_ipv6[h["name"]] = h["ipv6_address"]
+
+        config["teras:connections"].setdefault("h2s_detailed", [])
+        next_veth_index = previous_veth_index
+
+        for i, (src, dst) in enumerate(connections):
+            index = previous_veth_index + i
+            if src in switch_list and dst in host_tenant:
+                switch_device, host_device = src, dst
+            elif dst in switch_list and src in host_tenant:
+                switch_device, host_device = dst, src
+            else:
+                raise ValueError(f"Invalid host-to-switch connection: {src!r} <-> {dst!r}")
+
+            switch_container = client.containers.get(switch_device)
+            host_container = client.containers.get(host_device)
+            switch_pid = switch_container.attrs["State"]["Pid"]
+            host_pid = host_container.attrs["State"]["Pid"]
+            if not switch_pid or not host_pid:
+                raise RuntimeError(f"Both {host_device} and {switch_device} must be running.")
+
+            switch_veth_name = f"v{index}-{switch_device}"
+            host_veth_name = f"v{index}-{host_device}"
+
+            ipr_host.link("add", ifname=switch_veth_name, kind="veth", peer=host_veth_name)
+            host_index, = ipr_host.link_lookup(ifname=host_veth_name)
+            switch_index, = ipr_host.link_lookup(ifname=switch_veth_name)
+
+            ipr_host.link("set", index=host_index, net_ns_fd=f"/proc/{host_pid}/ns/net")
+            ipr_host.link("set", index=switch_index, net_ns_fd=f"/proc/{switch_pid}/ns/net")
+
+            alias = self._resource_alias(f"host-link:{host_device}")
+            ipr_switch = pyroute2.IPRoute(netns=f"/proc/{switch_pid}/ns/net")
+            try:
+                sw_link = ipr_switch.get_links(ifname=switch_veth_name)[0]
+                ipr_switch.link("set", index=sw_link["index"], ifalias=alias)
+                ipr_switch.link("set", index=sw_link["index"], state="up")
+            finally:
+                ipr_switch.close()
+
+            attach_port_to_ovs(switch_container, switch_veth_name)
+
+            ipr_host_ns = pyroute2.IPRoute(netns=f"/proc/{host_pid}/ns/net")
+            try:
+                h_link = ipr_host_ns.get_links(ifname=host_veth_name)[0]
+                ipr_host_ns.link("set", index=h_link["index"], ifalias=alias)
+
+                v4_addr, v4_mask = self._address_parts(host_ipv4[host_device])
+                v6_addr, v6_mask = self._address_parts(host_ipv6[host_device])
+                ipr_host_ns.addr("add", index=h_link["index"], address=v4_addr, mask=v4_mask)
+                ipr_host_ns.addr(
+                    "add",
+                    index=h_link["index"],
+                    address=v6_addr,
+                    mask=v6_mask,
+                    family=socket.AF_INET6,
+                )
+                ipr_host_ns.link("set", index=h_link["index"], state="up")
+            finally:
+                ipr_host_ns.close()
+
+            host_mac = read_interface_mac(host_pid, host_veth_name)
+            config["teras:connections"]["h2s_detailed"].append(
+                {
+                    "host": host_device,
+                    "switch": switch_device,
+                    "tenant": host_tenant[host_device],
+                    "switch_port": switch_veth_name,
+                    "host_port": host_veth_name,
+                    "mac": host_mac,
+                    "ipv4_address": host_ipv4[host_device],
+                    "ipv6_address": host_ipv6[host_device],
+                }
+            )
+            next_veth_index += 1
+            print(
+                f"[+] Wired {host_device} ({host_mac}) -> {switch_device}:{switch_veth_name} "
+                f"[tenant={host_tenant[host_device]}]"
+            )
+
+        return next_veth_index
+
+    def build_openflow(self) -> bool:
+        """Build the OpenFlow-managed topology and install ONOS forwarding + ACL flows."""
+        config = self.config
+        try:
+            if config["docker_containers"]:
+                raise RuntimeError("This Network already has containers. Use a fresh instance.")
+
+            self._openflow_build_started = True
+
+            switch_to_switch = [
+                [conn["src"], conn["dst"]]
+                for conn in config["teras:connections"]["switch-to-switch"]
+            ]
+            host_to_switch = [
+                [conn["src"], conn["dst"]]
+                for conn in config["teras:connections"]["host-to-switch"]
+            ]
+
+            self._validate_switch_connectivity(
+                config["teras:underlay"]["devices"], switch_to_switch
+            )
+
+            self.controller.start()
+            self.setup()
+            if len(config["docker_containers"]) != len(config["container_names"]):
+                raise RuntimeError("Could not create all OpenFlow topology containers.")
+
+            self._configure_ovs_switches()
+            next_idx = self._configure_of_s2s_veth(switch_to_switch)
+            self._configure_of_h2s_veth(host_to_switch, next_idx)
+
+            self.controller.sync_flows(config, self.switch_to_dpid)
+            self.dump_running_config()
+            return True
+        except Exception as exc:
+            traceback.print_exception(exc)
+            return False
+
+    def reconcile_openflow(self) -> int:
+        """Recompute and reinstall OpenFlow rules after runtime config/ACL updates."""
+        if not self._openflow_build_started:
+            raise RuntimeError("OpenFlowNetwork has not been built.")
+        return self.controller.sync_flows(self.config, self.switch_to_dpid)
+
+    def _delete_resource(self, resource, specification):
+        kind = resource.split(":", 1)[0]
+        if kind == "switch-link":
+            src = specification.get("src", "")
+            dst = specification.get("dst", "")
+            for sw, ifname in (
+                (src, specification.get("src_interface", "")),
+                (dst, specification.get("dst_interface", "")),
+            ):
+                if sw and ifname:
+                    detach_port_from_ovs(self.client.containers.get(sw), ifname)
+        elif kind == "host-link":
+            sw = specification.get("switch", "")
+            ifname = specification.get("switch_interface", "")
+            if sw and ifname:
+                detach_port_from_ovs(self.client.containers.get(sw), ifname)
+        super()._delete_resource(resource, specification)
+
+    def shutdown(self):
+        try:
+            super().shutdown()
+        finally:
+            self.controller.stop()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Run Teras OpenFlow-managed network")
+    parser.add_argument("-f", "--intent-file", default="config/intent.yaml")
+    parser.add_argument("-v", "--venv", default=".env")
+    args = parser.parse_args()
+
+    network = OpenFlowNetwork(intent_file=args.intent_file, path_to_venv=args.venv)
+    try:
+        if not network.build_openflow():
+            raise RuntimeError("Failed to build OpenFlow network.")
+        while True:
+            ans = input("Exit [y/n]? ").strip().lower()
+            if ans in ("y", "yes"):
+                break
+    except Exception as exc:
+        traceback.print_exception(exc)
+    finally:
+        network.shutdown()

@@ -70,6 +70,7 @@ teras:connections:
     - src: S3
       dst: S2
 teras:acls:
-  - src: csnet-PC1
+  - name: Block-PC1-to-PC3
+    src: csnet-PC1
     dst: csnet-PC3
     action: block

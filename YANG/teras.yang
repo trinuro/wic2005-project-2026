@@ -147,8 +147,13 @@ module teras {
 	list acls {
 		description "List ACLs between hosts";
 		//mandatory true;
-		key "src dst action protocol src-port dst-port";
+		key name;
+		unique "src dst action protocol src-port dst-port";
 		ordered-by user;
+		leaf name {
+			type string;
+			description "Name of ACL";
+		}
 		leaf src {
 			type union{
 				type leafref {

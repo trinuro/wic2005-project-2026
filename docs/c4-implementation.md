@@ -9,9 +9,10 @@ from the CLI (`main.py --reconcile`) or through the FastAPI service in
 
 In [`main.py`](../main.py), `main()` selects the requested mode. With
 `--reconcile`, it creates a `ChangePipeline` and runs the plan/approval/apply/
-verify loop. Without that flag, it does not build the C4 network. The separate
-`--verify` mode validates intent only, while `--static` runs the legacy
-one-shot builder.
+verify loop. Without `--static`, `--reconcile`, or `--verify`, it builds the
+OpenFlow-managed network (`OpenFlowNetwork`). The separate `--verify` mode
+validates intent only, while `--static` runs the legacy one-shot VXLAN builder.
+See [cli.md](cli.md) for all CLI options.
 
 For reconciliation, the CLI prints the plan before asking for approval. Saying
 no leaves the network unchanged. After an approved apply, the CLI reports
@@ -68,6 +69,8 @@ and serializes access to its network handle.
 The development server binds to `127.0.0.1` by default and has no
 authentication. Do not expose it to other machines or an untrusted network
 without adding authentication and authorization.
+
+See [api.md](api.md) for full endpoint documentation and [evidence/openapi.json](evidence/openapi.json) for the checked-in OpenAPI schema.
 
 ### Using the API with curl
 
@@ -154,4 +157,4 @@ This briefly interrupts that tenant tunnel. After the demonstration, answer
 **y** at the exit prompt to remove the emulated network.
 
 The recorded live execution output is in
-[`c4-evidence.md`](c4-evidence.md).
+[`evidence/c4-evidence.md`](evidence/c4-evidence.md).

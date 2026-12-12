@@ -3,7 +3,7 @@ import traceback
 
 from change_pipeline import ChangePipeline, StalePlanError, format_plan
 from network import InvalidConfigError, Network, read_config
-
+from openflow_network import OpenFlowNetwork
 
 def main(args):
     if args.verify:
@@ -53,11 +53,14 @@ def main(args):
                 if again not in ("y", "yes"):
                     break
         else:
-            network = Network(args.intent_file, args.venv)
             if args.static:
+                network = Network(args.intent_file, args.venv)
                 network.build_static(ipv4_underlay=args.underlay == "ipv4")
             else:
-                print("[!] Nothing is built; use --reconcile or --static.")
+
+                network = OpenFlowNetwork(args.intent_file, args.venv)
+                if not network.build_openflow():
+                    raise RunTimeError("Failed to build OpenFlowNetwork!")
 
         while input("Exit [y/n]? ").strip().lower() not in ("y", "yes"):
             pass
