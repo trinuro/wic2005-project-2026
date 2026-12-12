@@ -147,7 +147,7 @@ module teras {
 	list acls {
 		description "List ACLs between hosts";
 		//mandatory true;
-		key "src dst action";
+		key "src dst action protocol src-port dst-port";
 		ordered-by user;
 		leaf src {
 			type union{
@@ -177,6 +177,35 @@ module teras {
 				enum block;
 			}
 			description "Action (Allow/Block) the traffic";
-		}	
+		}
+		leaf protocol {
+			type enumeration {
+				enum tcp;
+				enum udp;
+				enum any;
+			}
+			default "any";
+			description "Transport protocol this rule matches. Required if src-port or dst-port is set.";
+		}
+		leaf src-port {
+			type union {
+				type inet:port-number;
+				type enumeration {
+					enum any;
+				}
+			}
+			default "any";
+			description "Source transport port to match, or 'any'. Requires protocol tcp or udp if a number is given.";
+		}
+		leaf dst-port {
+			type union {
+				type inet:port-number;
+				type enumeration {
+					enum any;
+				}
+			}
+			default "any";
+			description "Destination transport port to match, or 'any'. Requires protocol tcp or udp if a number is given.";
+		}
 	}
 }
