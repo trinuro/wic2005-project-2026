@@ -1,3 +1,7 @@
+# OpenFlow SDN Architecture & Flow Table Guide
+
+Running [`main.py`](../main.py) in its default mode (without `--static`, `--reconcile`, or `--verify`) invokes `OpenFlowNetwork` ([`openflow_network.py`](../openflow_network.py)) and `ONOSController` ([`openflow.py`](../openflow.py)).
+
 ## Part 1: High-Level Architecture & Plane Separation
 
 Your OpenFlow deployment follows a **Software-Defined Networking (SDN)** architecture, which decouples packet forwarding from network intelligence and container orchestration across three distinct planes:
@@ -6,14 +10,15 @@ Your OpenFlow deployment follows a **Software-Defined Networking (SDN)** archite
 +-------------------------------------------------------------------------+
 | MANAGEMENT PLANE                                                        |
 |  - Python Orchestrator (openflow_network.py + Docker + pyroute2)        |
-|  - Out-of-band Docker bridge: teras-of-mgmt (172.28.0.0/16)             |
+|  - Out-of-band dual-stack Docker bridge: teras-of-mgmt                  |
+|    (carved from teras:underlay, e.g. 10.0.0.0/24 & 2001:2616::/64)      |
 |  - Lifecycle, veth wiring, OVS bridge creation, REST/CLI configuration  |
 +------------------------------------+------------------------------------+
                                      | REST API (:8181) / OVSDB (ovs-vsctl)
                                      v
 +-------------------------------------------------------------------------+
 | CONTROL PLANE                                                           |
-|  - ONOS Controller Container (teras-onos @ 172.28.0.2)                  |
+|  - ONOS Controller Container (teras-onos @ .2 / ::2 on teras-of-mgmt)   |
 |  - OpenFlow Compiler (openflow.py): computes spanning tree, shortest    |
 |    paths, tenant isolation, and ACL drops; pushes rules to ONOS         |
 +------------------------------------+------------------------------------+
@@ -33,7 +38,7 @@ Your OpenFlow deployment follows a **Software-Defined Networking (SDN)** archite
 * **Role of Hosts:** Standard IP endpoints attached via `veth` links carrying overlapping tenant subnets (`10.16.0.0/24` and `fd00:2616::/64`).
 
 ### 2. Control Plane
-* **Components:** `teras-onos` (`172.28.0.2:6653`) and the flow compiler in `openflow.py`.
+* **Components:** `teras-onos` (`.2` on `teras-of-mgmt`, OpenFlow `:6653`) and the flow compiler in `openflow.py`.
 * **Role of Controller (ONOS + `openflow.py`):**
   1. **Topology Discovery:** ONOS's `lldpprovider` injects LLDP (`0x88cc`) and BDDP (`0x8942`) probes out of switch ports and listens for them back to build a live graph of switches and inter-switch links (`S1–S2`, `S1–S3`, `S2–S3`).
   2. **Path & Policy Computation:** `openflow.py` reads the ONOS graph and `intent.yaml`, computes a loop-free spanning tree (for ARP/NDP), queries ONOS shortest paths (for unicast), enforces per-tenant isolation (despite overlapping IPs), and compiles `teras:acls` into OpenFlow 1.3 rules.
@@ -41,9 +46,9 @@ Your OpenFlow deployment follows a **Software-Defined Networking (SDN)** archite
 * **Role of Switches:** Establish the OpenFlow 1.3 channel to `172.28.0.2:6653`, report port statuses (`OFPT_PORT_STATUS`), forward LLDP/BDDP control frames up to `CONTROLLER`, and accept `FlowMod` instructions.
 
 ### 3. Management Plane
-* **Components:** `openflow_network.py` (using Docker SDK and `pyroute2`), `teras-of-mgmt` (`172.28.0.0/16`), and ONOS REST/CLI endpoints (`:8181`, `:8101`).
+* **Components:** `openflow_network.py` (using Docker SDK and `pyroute2`), `teras-of-mgmt` (dual-stack subnet derived from `teras:underlay` via `derive_underlay_mgmt_subnets()`), and ONOS REST/CLI endpoints (`:8181`, `:8101`).
 * **Role of Controller:** Exposes REST APIs (`:8181`) so `openflow.py` can activate/deactivate ONOS apps, disable `HostLocationProvider` ARP hijacking, inspect devices/links/paths, and push/clear flow batches (`appId=org.teras.openflow`).
-* **Role of Switches:** Each switch has an `eth0` interface on `teras-of-mgmt` (`172.28.0.x`) strictly for out-of-band reachability to ONOS (which is why `S1 arp -a` showed `172.28.0.2` and `172.28.0.4`). This management interface is **not** attached to `br0` and never sees tenant traffic.
+* **Role of Switches:** Each switch has an `eth0` interface on `teras-of-mgmt` (`.3+` / `::3+` in `teras:underlay`'s management block) strictly for out-of-band reachability to ONOS. This management interface is **not** attached to `br0` and never sees tenant traffic.
 
 ---
 
