@@ -150,3 +150,27 @@ priority=100,icmp6,in_port=5,dl_src=8e:0b:f5:be:ec:83 actions=output:1,output:2 
 ```
 * **Meaning:** Same tenant-isolated, spanning-tree flooding logic as `priority=41000`, applied to ICMPv6 (`icmp6`, IP protocol `58`) for IPv6 Neighbor Discovery (Solicitations/Advertisements) and `ping6` multicast traffic.
 * **Small observation:** In your dump, these `icmp6` rules are still at `priority=100` while your ARP broadcast rules are at `41000`. Since `HostLocationProvider` is disabled, `priority=100` is working (`n_packets=5..8`), though raising `icmp6` in `openflow.py` to `41000` as well keeps ARP and IPv6 NDP symmetrically above `40000`.
+
+## 3. Checks
+1. Check underlay
+```
+docker exec S1 ip addr show eth0
+docker exec S1 ping -c 2 10.0.0.2
+docker exec S1 ping6 -c 2 2001:2616::2
+docker exec S1 ping -c 2 10.0.0.4
+docker exec S1 ping6 -c 2 2001:2616::4
+```
+2. Check overlay
+```
+# Same-tenant connectivity (should succeed):
+docker exec csnet-PC1 ping -c 2 10.16.0.2
+docker exec grab-PC1 ping -c 2 10.16.0.2
+docker exec CAM1 ping -c 2 10.16.0.2
+docker exec CAM1 ping6 -c 2 fd00:2616::2
+
+# ACL-blocked traffic (should fail / 100% packet loss):
+docker exec csnet-PC1 ping -c 2 10.16.0.3
+
+# Inspect installed OpenFlow 1.3 rules on S1:
+docker exec S1 ovs-ofctl -O OpenFlow13 dump-flows br0
+```

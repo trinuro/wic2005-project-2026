@@ -40,7 +40,13 @@ class OpenFlowNetwork(Network):
             validated_config=validated_config,
         )
         self.switch_image = switch_image
-        self.controller = ONOSController(self.client)
+        '''self.controller = ONOSController(self.client)
+        self.switch_to_dpid: dict[str, str] = {}
+        self._openflow_build_started = False'''
+        self.controller = ONOSController(
+            self.client,
+            underlay_cfg=self.config["teras:underlay"],
+        )
         self.switch_to_dpid: dict[str, str] = {}
         self._openflow_build_started = False
 
@@ -66,7 +72,7 @@ class OpenFlowNetwork(Network):
                 f"Every switch must have at least 1 link to another switch. Isolated: {isolated}"
             )
 
-    def setup(self):
+    '''def setup(self):
         """Start Alpine+OVS switch containers (on mgmt net) and Alpine hosts (net=none)."""
         client, config = self.client, self.config
 
@@ -127,7 +133,94 @@ class OpenFlowNetwork(Network):
                 raise RuntimeError(f"Docker API error creating {host!r}: {exc}") from exc
 
             config["docker_containers"].append(container)
-            print(f"[+] Built {host} ({host_type}), ID: {container.id[:8]}")
+            print(f"[+] Built {host} ({host_type}), ID: {container.id[:8]}")'''
+    def setup(self):
+        """Start Alpine+OVS switches (dual-stack underlay) and Alpine hosts (net=none)."""
+        client, config = self.client, self.config
+
+        ensure_switch_image(client, self.switch_image)
+
+        container_names = []
+        for d in config["teras:underlay"]["devices"]:
+            container_names.append((d["type"], d["name"]))
+
+        for t in config["teras:tenants"]:
+            for h in t["hosts"]:
+                container_names.append(("host", h["name"]))
+
+        config["container_names"] = container_names
+        devices_by_name = {d["name"]: d for d in config["teras:underlay"]["devices"]}
+        switch_idx = 0
+
+        for host_type, host in container_names:
+            try:
+                if host_type in ("switch", "bridge"):
+                    # .1 = gateway, .2 = ONOS controller, .3+ = switches
+                    sw_v4 = str(self.controller.mgmt_v4_net.network_address + 3 + switch_idx)
+                    sw_v6 = str(self.controller.mgmt_v6_net.network_address + 3 + switch_idx)
+                    switch_idx += 1
+
+                    networking_config = client.api.create_networking_config(
+                        {
+                            self.controller.mgmt_network_name: client.api.create_endpoint_config(
+                                ipv4_address=sw_v4,
+                                ipv6_address=sw_v6,
+                            )
+                        }
+                    )
+                    host_config = client.api.create_host_config(
+                        privileged=True,
+                        auto_remove=True,
+                        sysctls={
+                            "net.ipv4.ip_forward": 1,
+                            "net.ipv6.conf.all.forwarding": 1,
+                        },
+                    )
+                    created = client.api.create_container(
+                        image=self.switch_image,
+                        name=host,
+                        tty=True,
+                        host_config=host_config,
+                        networking_config=networking_config,
+                        labels={
+                            "teras.managed": "true",
+                            "teras.role": "switch",
+                            "teras.resource": f"container:{host}",
+                            "teras.kind": host_type,
+                            "teras.mode": "openflow",
+                        },
+                    )
+                    container = client.containers.get(created["Id"])
+                    container.start()
+                    container.reload()
+
+                    devices_by_name[host]["mgmt_ipv4"] = sw_v4
+                    devices_by_name[host]["mgmt_ipv6"] = sw_v6
+                    print(f"[+] Built {host} ({host_type}) [{sw_v4}, {sw_v6}], ID: {container.id[:8]}")
+
+                elif host_type == "host":
+                    container = client.containers.run(
+                        "alpine:latest",
+                        network="none",
+                        name=host,
+                        detach=True,
+                        tty=True,
+                        remove=True,
+                        labels={
+                            "teras.managed": "true",
+                            "teras.role": "host",
+                            "teras.resource": f"container:{host}",
+                            "teras.kind": "host",
+                            "teras.mode": "openflow",
+                        },
+                    )
+                    print(f"[+] Built {host} ({host_type}), ID: {container.id[:8]}")
+                else:
+                    raise ValueError(f"{host_type!r} not defined!")
+            except docker.errors.APIError as exc:
+                raise RuntimeError(f"Docker API error creating {host!r}: {exc}") from exc
+
+            config["docker_containers"].append(container)
 
     def _configure_ovs_switches(self) -> None:
         devices = self.config["teras:underlay"]["devices"]

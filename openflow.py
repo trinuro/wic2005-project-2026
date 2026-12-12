@@ -8,6 +8,7 @@ import urllib.parse
 import urllib.request
 from collections import deque
 from typing import Any
+import ipaddress
 
 import docker
 import pyroute2
@@ -55,12 +56,37 @@ def switch_device_id(switch_index: int) -> str:
     """Return ONOS device ID (`of:<dpid>`)."""
     return f"of:{switch_dpid(switch_index)}"
 
+def derive_underlay_mgmt_subnets(
+    underlay_cfg: dict[str, Any],
+) -> tuple[ipaddress.IPv4Network, ipaddress.IPv6Network]:
+    """
+    Carve dual-stack management/control subnets from `teras:underlay`.
+    Uses the first /24 (IPv4) and first /64 (IPv6) when the underlay is larger.
+    """
+    v4_raw = underlay_cfg.get("ipv4_address")
+    v6_raw = underlay_cfg.get("ipv6_address")
+    if not v4_raw or not v6_raw:
+        raise ValueError("teras:underlay must define both ipv4_address and ipv6_address.")
+
+    v4_net = ipaddress.ip_network(v4_raw, strict=False)
+    v6_net = ipaddress.ip_network(v6_raw, strict=False)
+
+    mgmt_v4 = next(v4_net.subnets(new_prefix=24)) if v4_net.prefixlen < 24 else v4_net
+    mgmt_v6 = next(v6_net.subnets(new_prefix=64)) if v6_net.prefixlen < 64 else v6_net
+
+    required = len(underlay_cfg.get("devices", [])) + 4  # network + gw + onos + broadcast
+    if mgmt_v4.num_addresses < required or mgmt_v6.num_addresses < required:
+        raise ValueError(
+            f"Underlay subnets {mgmt_v4} / {mgmt_v6} are too small for {required} endpoints."
+        )
+    return mgmt_v4, mgmt_v6
+
 class ONOSController:
     """Manages an ONOS container, OpenFlow topology discovery, and flow programming."""
 
     APP_ID = "org.teras.openflow"
 
-    def __init__(
+    '''def __init__(
         self,
         client: docker.DockerClient,
         *,
@@ -86,6 +112,44 @@ class ONOSController:
         self.cli_port = cli_port
         self.username = username
         self.password = password
+
+        self.container = None
+        self.mgmt_network = None
+        self._auth_header = "Basic " + base64.b64encode(
+            f"{self.username}:{self.password}".encode("utf-8")
+        ).decode("ascii")'''
+
+    def __init__(
+        self,
+        client: docker.DockerClient,
+        *,
+        underlay_cfg: dict[str, Any],
+        container_name: str = "teras-onos",
+        mgmt_network_name: str = "teras-of-mgmt",
+        onos_image: str = "onosproject/onos:latest",
+        rest_port: int = 8181,
+        openflow_port: int = 6653,
+        cli_port: int = 8101,
+        username: str = "onos",
+        password: str = "rocks",
+    ):
+        self.client = client
+        self.container_name = container_name
+        self.mgmt_network_name = mgmt_network_name
+        self.onos_image = onos_image
+        self.rest_port = rest_port
+        self.openflow_port = openflow_port
+        self.cli_port = cli_port
+        self.username = username
+        self.password = password
+
+        self.mgmt_v4_net, self.mgmt_v6_net = derive_underlay_mgmt_subnets(underlay_cfg)
+        self.mgmt_subnet = str(self.mgmt_v4_net)
+        self.mgmt_subnet_v6 = str(self.mgmt_v6_net)
+        self.gateway_ip = str(self.mgmt_v4_net.network_address + 1)
+        self.gateway_ipv6 = str(self.mgmt_v6_net.network_address + 1)
+        self.controller_ip = str(self.mgmt_v4_net.network_address + 2)
+        self.controller_ipv6 = str(self.mgmt_v6_net.network_address + 2)
 
         self.container = None
         self.mgmt_network = None
@@ -124,7 +188,12 @@ class ONOSController:
         )
 
         # Attach to the isolated OpenFlow management network with a deterministic IP.
-        self.mgmt_network.connect(self.container, ipv4_address=self.controller_ip)
+        #self.mgmt_network.connect(self.container, ipv4_address=self.controller_ip)
+        self.mgmt_network.connect(
+            self.container,
+            ipv4_address=self.controller_ip,
+            ipv6_address=self.controller_ipv6,
+        )
         self.container.reload()
 
         '''self._wait_for_ready(timeout=timeout)
@@ -189,7 +258,7 @@ class ONOSController:
         finally:
             self.mgmt_network = None
 
-    def _ensure_mgmt_network(self) -> None:
+    '''def _ensure_mgmt_network(self) -> None:
         try:
             self.mgmt_network = self.client.networks.get(self.mgmt_network_name)
         except docker.errors.NotFound:
@@ -201,18 +270,35 @@ class ONOSController:
                 ipam=ipam_config,
                 labels={"teras.managed": "true", "teras.mode": "openflow"},
             )
-            print(f"[+] Created management network {self.mgmt_network_name!r} ({self.mgmt_subnet})")
+            print(f"[+] Created management network {self.mgmt_network_name!r} ({self.mgmt_subnet})")'''
 
-    '''def _wait_for_ready(self, timeout: int = 120) -> None:
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            try:
-                self._request("GET", "/onos/v1/applications")
-                with socket.create_connection(("127.0.0.1", self.openflow_port), timeout=2):
-                    return
-            except Exception:
-                time.sleep(2)
-        raise TimeoutError(f"ONOS controller did not become ready within {timeout}s.")'''
+    def _ensure_mgmt_network(self) -> None:
+        try:
+            self.mgmt_network = self.client.networks.get(self.mgmt_network_name)
+        except docker.errors.NotFound:
+            ipam_pools = [
+                docker.types.IPAMPool(
+                    subnet=self.mgmt_subnet,
+                    gateway=self.gateway_ip,
+                ),
+                docker.types.IPAMPool(
+                    subnet=self.mgmt_subnet_v6,
+                    gateway=self.gateway_ipv6,
+                ),
+            ]
+            ipam_config = docker.types.IPAMConfig(pool_configs=ipam_pools)
+            self.mgmt_network = self.client.networks.create(
+                self.mgmt_network_name,
+                driver="bridge",
+                enable_ipv6=True,
+                ipam=ipam_config,
+                labels={"teras.managed": "true", "teras.mode": "openflow"},
+            )
+            print(
+                f"[+] Created dual-stack management network {self.mgmt_network_name!r} "
+                f"({self.mgmt_subnet}, {self.mgmt_subnet_v6})"
+            )
+
     def _wait_for_ready(self, timeout: int = 120) -> set[str]:
         deadline = time.time() + timeout
         while time.time() < deadline:
