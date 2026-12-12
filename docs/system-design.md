@@ -8,7 +8,59 @@ For quick-start usage, see [README.md](../README.md), the [CLI Guide (`main.py`)
 
 ## 1. High-Level Architecture
 
-The project programmatically provisions an isolated virtual network on a single Linux host by separating the topology into two layers:
+Teras Hub supports **two distinct data/control-plane architectures** driven from the same YANG-validated `config/intent.yaml` intent model:
+
+1. **OpenFlow SDN Network (`OpenFlowNetwork` — `main.py` default)**: L2-switched Open vSwitch (`br0`) containers controlled out-of-band by an ONOS controller container (`teras-onos`) over OpenFlow 1.3.
+2. **Static & C4 VXLAN Overlay Network (`Network` / `ChangePipeline` — `main.py --static`, `main.py --reconcile`, `api.py`)**: Routed IP underlay between `alpine:latest` switches carrying per-tenant Linux bridges and VXLAN (UDP/4789) tunnels.
+
+| Dimension | OpenFlow Network (`main.py` default) | Static / C4 VXLAN Network (`--static`, `--reconcile`, `api.py`) |
+| --- | --- | --- |
+| **Switch container** | `teras-ovs-switch:latest` (Alpine 3.19 + OVS + FRR), attached to `teras-of-mgmt` (`eth0`) | `alpine:latest` with `network="none"`, IPv4/IPv6 forwarding enabled |
+| **Control plane** | ONOS container (`teras-onos`) + flow compiler (`openflow.py`) via OpenFlow 1.3 (`:6653`) & REST (`:8181`) | Static `pyroute2` Netlink provisioning (`network.py`) or C4 `ChangePipeline` (`change_pipeline.py`) |
+| **Switch forwarding** | Single OVS bridge `br0` (`fail-mode=secure`) programmed with `table=0` OpenFlow rules | Per-tenant Linux bridge `br_<tenant>_<switch>` + VXLAN `vxl_<tenant><switch>` (UDP/4789) + static `/32` & `/128` routes |
+| **Switch underlay topology** | Any connected graph (`>= 1` link per switch when `> 1` switch) | Full-mesh switch-to-switch links required |
+| **Tenant isolation** | Per-tenant MAC/port unicast & spanning-tree broadcast rules in ONOS | Per-tenant VNI (`vni`), bridge, and VXLAN FDB entries |
+| **ACL enforcement** | Priority `45000` OpenFlow 1.3 drop rules on source switch port | `nftables` (`table bridge acl_enforce`) in `--static` mode (`acl_enforce.py`) |
+
+---
+
+### 1.1 OpenFlow SDN Architecture (`main.py` default)
+
+`OpenFlowNetwork` decouples control and forwarding across three planes:
+
+1. **Management Plane**: A dual-stack Docker bridge (`teras-of-mgmt`, carved from `teras:underlay`) connects `teras-onos` (`.2` / `::2`) and each switch's `eth0` (`.3+` / `::3+`) for out-of-band OpenFlow `:6653` and ONOS REST `:8181`. `eth0` is never attached to `br0` and carries no tenant traffic.
+2. **Control Plane**: ONOS discovers inter-switch links using LLDP/BDDP (`0x88cc`/`0x8942`), while [`openflow.py`](../openflow.py) compiles loop-free spanning trees (ARP/NDP), shortest-path unicast forwarding, tenant isolation, and `teras:acls` drops into OpenFlow 1.3 rules.
+3. **Data Plane**: Switch containers run OVS `br0` (`datapath_type=netdev`, `fail-mode=secure`) interconnected with unaddressed L2 `veth` links (`v<idx>-<node>`). Host containers (`alpine:latest`, `network="none"`) attach directly to their assigned switch's `br0`. There are no dummy loopbacks, per-tenant Linux bridges, or VXLAN tunnels.
+
+```mermaid
+flowchart TB
+    ONOS["ONOS Controller (teras-onos)<br/>teras-of-mgmt: .2 / ::2 · REST :8181 · OF :6653"]
+
+    subgraph S1["Switch S1 (OVS br0, eth0 on teras-of-mgmt)"]
+        s1_br["br0 (OpenFlow 1.3)"]
+    end
+
+    subgraph S2["Switch S2 (OVS br0, eth0 on teras-of-mgmt)"]
+        s2_br["br0 (OpenFlow 1.3)"]
+    end
+
+    H1["Host: csnet-PC1 (10.16.0.1/24)<br/>veth v3-csnet-PC1"]
+    H2["Host: csnet-PC2 (10.16.0.2/24)<br/>veth v4-csnet-PC2"]
+
+    ONOS -.->|"OpenFlow 1.3 (:6653) over teras-of-mgmt"| s1_br
+    ONOS -.->|"OpenFlow 1.3 (:6653) over teras-of-mgmt"| s2_br
+    H1 <-->|"L2 veth"| s1_br
+    s1_br <-->|"L2 veth (v0-S1 / v0-S2)"| s2_br
+    s2_br <-->|"L2 veth"| H2
+```
+
+For flow-table priorities and OVS inspection details, see [openflow.md](openflow.md).
+
+---
+
+### 1.2 Static & C4 VXLAN Overlay Architecture (`--static`, `--reconcile`, `api.py`)
+
+`Network` (used by `main.py --static`, `main.py --reconcile`, and `api.py`) separates the topology into a routed IP underlay and a VXLAN L2 overlay:
 
 1. **Underlay Network (Physical Simulation + IP Reachability)**
    - **Switches** (`S1`, `S2`, `S3`, ...) are `alpine:latest` Docker containers launched with `network="none"`, `net.ipv4.ip_forward=1`, and `net.ipv6.conf.all.forwarding=1`.
@@ -21,6 +73,7 @@ The project programmatically provisions an isolated virtual network on a single 
    - On every switch, each tenant receives a dedicated Linux bridge (`br_<tenant>_<switch>`) and VXLAN tunnel interface (`vxl_<tenant><switch>`).
    - Each host attaches to its tenant's bridge on its assigned switch via a `veth` pair.
    - VXLAN encapsulates tenant Ethernet frames in UDP (port `4789`) between switch dummy/loopback IPs (VTEPs), keyed by each tenant's VNI (`vni`). This enables independent tenants to use overlapping IP subnets (e.g., both `csnet` and `grab` using `10.16.0.0/24`).
+   - In `--static` mode, [`acl_enforce.py`](../acl_enforce.py) installs `nftables` (`table bridge acl_enforce`) drop rules inside each source host's switch namespace.
 
 ```mermaid
 flowchart LR
@@ -78,7 +131,21 @@ flowchart LR
 
 ---
 
-## 3. Build & Teardown Pipeline
+## 3. Build & Teardown Pipelines
+
+### 3.1 OpenFlow SDN Pipeline (`main.py` default)
+
+When `python main.py` runs without `--static`, `--reconcile`, or `--verify`, `OpenFlowNetwork.build_openflow()` ([`openflow_network.py`](../openflow_network.py)) executes:
+
+1. **`read_config(intent_file, path_to_venv)` & `_validate_switch_connectivity()`**: Validates intent against `YANG/teras-library.json` and verifies each switch has at least one `switch-to-switch` link when multiple switches exist.
+2. **`ONOSController.start()`** (`openflow.py`): Creates the dual-stack `teras-of-mgmt` Docker bridge from `teras:underlay`, starts `onosproject/onos:latest` (`teras-onos`), activates `openflow-base`/`lldpprovider`, and disables `HostLocationProvider` ARP/NDP hijacking.
+3. **`OpenFlowNetwork.setup()`**: Builds `teras-ovs-switch:latest` if needed, starts privileged OVS switch containers attached to `teras-of-mgmt` (`.3+` / `::3+`), and starts `alpine:latest` host containers with `network="none"`.
+4. **`_configure_ovs_switches()`**: Creates `br0` (`datapath_type=netdev`, `protocols=OpenFlow13`, `fail-mode=secure`, `datapath-id=<16-hex>`) on each switch pointed at `tcp:<controller_ip>:6653`.
+5. **`_configure_of_s2s_veth()` & `_configure_of_h2s_veth()`**: Creates L2 `veth` pairs (`v<idx>-<node>`), sets `teras-managed:` aliases, attaches switch-side ports to `br0` via `ovs-vsctl`, configures host IPv4/IPv6 addresses, and records host MACs in `h2s_detailed`.
+6. **`ONOSController.sync_flows()`**: Waits for LLDP switch/link discovery in ONOS, then installs spanning-tree broadcast/NDP, shortest-path unicast, and priority-`45000` ACL drop rules via ONOS REST (`POST /onos/v1/flows?appId=org.teras.openflow`).
+7. **`dump_running_config()` & `shutdown()`**: Writes `config/running_config.txt`, waits at `Exit [y/n]?`, then stops containers and tears down `teras-onos` and `teras-of-mgmt`.
+
+### 3.2 Static VXLAN Pipeline (`main.py --static`)
 
 When `python main.py --static` runs, `Network.build_static()` executes the following sequence:
 
@@ -129,25 +196,29 @@ When `python main.py --static` runs, `Network.build_static()` executes the follo
 
 ### IP Allocation Strategy
 
-- **Underlay IPv4** (e.g., `10.0.0.0/8`):
+- **Static / C4 VXLAN Underlay IPv4** (e.g., `10.0.0.0/8`):
   - **Loopbacks (`_configure_dummy`)**: Takes the first `/25` subnet (`10.0.0.0/25`, `.0`–`.127`) and assigns `.1`, `.2`, `.3`, ... as `/32` dummy addresses.
   - **Switch-to-Switch Links (`_configure_s2s_veth`)**: Calls `partition_network(underlay_address, reserved_prefix=25, remaining_prefix=30)`, skipping the same first `/25` (`10.0.0.0/25`) and allocating `/30` subnets starting at `10.0.0.128/30` (`.129` for `src`, `.130` for `dst`).
-- **Underlay IPv6** (e.g., `2001:2616::/48`):
+- **Static / C4 VXLAN Underlay IPv6** (e.g., `2001:2616::/48`):
   - **Loopbacks**: Takes the first `/64` (`2001:2616::/64`) and assigns `::1/128`, `::2/128`, ...
   - **Switch-to-Switch Links**: Skips the first `/64` and allocates sequential `/64` subnets (`2001:2616:0:1::/64`, `2001:2616:0:2::/64`, ...) with `::1` on `src` and `::2` on `dst`.
-- **Overlay / Tenant Hosts**:
+- **OpenFlow Management Network (`teras-of-mgmt`)**:
+  - `derive_underlay_mgmt_subnets()` (`openflow.py`) carves the first `/24` IPv4 (e.g., `10.0.0.0/24`) and first `/64` IPv6 (e.g., `2001:2616::/64`) from `teras:underlay`: `.1`/`::1` is the bridge gateway, `.2`/`::2` is `teras-onos`, and `.3+`/`::3+` are assigned to switch `eth0` interfaces. Data-plane `br0` and `veth` ports carry no IP addresses.
+- **Overlay / Tenant Hosts (Both Modes)**:
   - Manually specified per host in `config/intent.yaml` (`ipv4_address` and `ipv6_address` with CIDR masks).
-  - Because each tenant has its own VNI and bridge, different tenants can reuse identical IP subnets (e.g., `10.16.0.0/24`).
+  - Different tenants can reuse identical IP subnets (e.g., `10.16.0.0/24`) in both VXLAN mode (isolated per VNI/bridge) and OpenFlow mode (isolated per tenant MAC/port flow rules).
 
 ### Interface Naming Convention
 
-| Object | Pattern | Example |
-| --- | --- | --- |
-| Switch dummy interface | `<switch>-d0` | `S1-d0` |
-| Tenant bridge on switch | `br_<tenant>_<switch>` | `br_csnet_S1` |
-| VXLAN tunnel interface | `vxl_<tenant><switch>` | `vxl_csnetS1` |
-| Switch-to-switch veth | `v<idx>-<switch>` | `v0-S1`, `v0-S2` |
-| Host-to-switch veth | `v<idx>-<switch>` / `v<idx>-<host>` | `v3-S1`, `v3-csnet-PC1` |
+| Object | Pattern | Example | Mode |
+| --- | --- | --- | --- |
+| OVS bridge on switch | `br0` | `br0` | OpenFlow |
+| Switch management port | `eth0` | `eth0` | OpenFlow |
+| Switch dummy interface | `<switch>-d0` | `S1-d0` | Static / C4 VXLAN |
+| Tenant bridge on switch | `br_<tenant>_<switch>` | `br_csnet_S1` | Static / C4 VXLAN |
+| VXLAN tunnel interface | `vxl_<tenant><switch>` | `vxl_csnetS1` | Static / C4 VXLAN |
+| Switch-to-switch veth | `v<idx>-<switch>` | `v0-S1`, `v0-S2` | Both |
+| Host-to-switch veth | `v<idx>-<switch>` / `v<idx>-<host>` | `v3-S1`, `v3-csnet-PC1` | Both |
 
 ---
 
