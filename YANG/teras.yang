@@ -3,6 +3,9 @@ module teras {
 	namespace "https://teras.local";
 	prefix "teras";
 
+	revision 2026-12-13{
+		description "Disallow controller configuration in intent; add read-only operational state";
+	}
 	revision 2026-12-04{
 		description "Alpha version";
 	}
@@ -26,6 +29,38 @@ module teras {
 			type inet:ip-prefix;
 			description "Network address of the underlay (IPv6)";
 		}
+		container controller {
+			config false;
+			presence "Single platform-managed OpenFlow controller is active";
+			must "count(../devices) = count(/teras:connections/switch-to-controller[dst = current()/name])" {
+				error-message "Every switch must have a direct connection to the single controller.";
+			}
+			description "Platform-managed single OpenFlow controller (read-only; cannot be configured in intent)";
+			leaf name {
+				type string;
+				description "Controller container name";
+			}
+			leaf ipv4_address {
+				type inet:ip-prefix;
+				description "Controller management IPv4 address with prefix";
+			}
+			leaf ipv6_address {
+				type inet:ip-prefix;
+				description "Controller management IPv6 address with prefix";
+			}
+			leaf openflow_port {
+				type inet:port-number;
+				description "OpenFlow TCP port";
+			}
+			leaf rest_port {
+				type inet:port-number;
+				description "Controller REST API TCP port";
+			}
+			leaf mgmt_network {
+				type string;
+				description "Management Docker network name";
+			}
+		}
 		list devices{
 			key name;
 			leaf name {
@@ -38,10 +73,55 @@ module teras {
 				mandatory true;
 				type enumeration{
 					enum bridge;
-					enum controller;
 				}
-				description "Type of network device";
-			}		
+				description "Type of network device (bridges/switches only; controller is not user-configurable)";
+			}
+			leaf dummy_address {
+				config false;
+				type inet:ip-prefix;
+				description "Loopback/dummy IPv4 address of the switch";
+			}
+			leaf dummy_ipv6_address {
+				config false;
+				type inet:ip-prefix;
+				description "Loopback/dummy IPv6 address of the switch";
+			}
+			leaf mgmt_ipv4 {
+				config false;
+				type inet:ip-prefix;
+				description "Out-of-band management IPv4 address with prefix (OpenFlow mode)";
+			}
+			leaf mgmt_ipv6 {
+				config false;
+				type inet:ip-prefix;
+				description "Out-of-band management IPv6 address with prefix (OpenFlow mode)";
+			}
+			leaf dpid {
+				config false;
+				type string;
+				description "OpenFlow datapath identifier (of:<16-hex>)";
+			}
+			list interfaces {
+				config false;
+				key name;
+				description "Operational interfaces on the switch";
+				leaf name {
+					type string;
+					description "Linux interface name";
+				}
+				leaf ipv4_address {
+					type inet:ip-prefix;
+					description "Interface IPv4 address with prefix";
+				}
+				leaf ipv6_address {
+					type inet:ip-prefix;
+					description "Interface IPv6 address with prefix";
+				}
+				leaf mac {
+					type yang:mac-address;
+					description "Interface MAC address";
+				}
+			}
 		}
 	}
 	list tenants {
@@ -66,14 +146,13 @@ module teras {
 		}
 		leaf ipv6_address {
 			type inet:ip-prefix;
-			description "Network address of the tenant (IPv4)";
+			description "Network address of the tenant (IPv6)";
 		}
 		list hosts{
 			key name;
 			leaf name {
 				type string {
 					length 1..10;
-
 				}
 				description "Name of hosts owned by tenant";
 			}
@@ -84,6 +163,28 @@ module teras {
 			leaf ipv6_address {
 				type inet:ip-prefix;
 				description "Host address (IPv6)";
+			}
+			leaf interface {
+				config false;
+				type string;
+				description "Runtime network interface name on the host";
+			}
+			leaf mac {
+				config false;
+				type yang:mac-address;
+				description "Runtime MAC address of the host interface";
+			}
+			leaf vxlan {
+				config false;
+				type string;
+				description "VXLAN interface or VXLAN domain the host belongs to";
+			}
+			leaf vni {
+				config false;
+				type uint32 {
+					range "1..16777215";
+				}
+				description "VXLAN Network Identifier (VNI) the host belongs to";
 			}
 		}
 	}
@@ -101,7 +202,6 @@ module teras {
 					}	
 				}
 				description "Source end of connection";
-
 			}
 			leaf dst {
 				type union{
@@ -113,34 +213,140 @@ module teras {
 					}	
 				}
 				description "Destination end of connection";
-
 			}
 		}
 		list switch-to-switch {
 			key "src dst";
 			leaf src {
-				type union{
-					type leafref {
-						path "/teras:underlay/devices/name";
-					}	
-					type leafref {
-						path "/teras:tenants/hosts/name";
-					}
+				type leafref {
+					path "/teras:underlay/devices/name";
 				}
-				description "Source end of connection";
-
+				description "Source switch of connection";
 			}
 			leaf dst {
-				type union{
-					type leafref {
-						path "/teras:underlay/devices/name";
-					}	
-					type leafref {
-						path "/teras:tenants/hosts/name";
-					}
+				type leafref {
+					path "/teras:underlay/devices/name";
 				}
-				description "Destination end of connection";
-
+				description "Destination switch of connection";
+			}
+		}
+		list switch-to-controller {
+			config false;
+			key "src dst";
+			description "Direct connection from each switch to the single platform-managed controller";
+			leaf src {
+				type leafref {
+					path "/teras:underlay/devices/name";
+				}
+				description "Switch device name";
+			}
+			leaf dst {
+				type leafref {
+					path "/teras:underlay/controller/name";
+				}
+				description "Controller name";
+			}
+			leaf src_ipv4 {
+				type inet:ip-prefix;
+				description "Switch management IPv4 address";
+			}
+			leaf src_ipv6 {
+				type inet:ip-prefix;
+				description "Switch management IPv6 address";
+			}
+			leaf dst_ipv4 {
+				type inet:ip-prefix;
+				description "Controller management IPv4 address";
+			}
+			leaf dst_ipv6 {
+				type inet:ip-prefix;
+				description "Controller management IPv6 address";
+			}
+			leaf openflow_port {
+				type inet:port-number;
+				description "Controller OpenFlow TCP port";
+			}
+		}
+		list s2s_detailed {
+			config false;
+			key "src dst";
+			description "Operational details for switch-to-switch links";
+			leaf src {
+				type leafref {
+					path "/teras:underlay/devices/name";
+				}
+			}
+			leaf dst {
+				type leafref {
+					path "/teras:underlay/devices/name";
+				}
+			}
+			leaf src_int_name {
+				type string;
+			}
+			leaf dst_int_name {
+				type string;
+			}
+			leaf src_ipv4 {
+				type inet:ip-prefix;
+			}
+			leaf dst_ipv4 {
+				type inet:ip-prefix;
+			}
+			leaf subnet_ipv4 {
+				type inet:ip-prefix;
+			}
+			leaf src_ipv6 {
+				type inet:ip-prefix;
+			}
+			leaf dst_ipv6 {
+				type inet:ip-prefix;
+			}
+			leaf subnet_ipv6 {
+				type inet:ip-prefix;
+			}
+		}
+		list h2s_detailed {
+			config false;
+			key "host switch";
+			description "Operational details for host-to-switch links";
+			leaf host {
+				type leafref {
+					path "/teras:tenants/hosts/name";
+				}
+			}
+			leaf switch {
+				type leafref {
+					path "/teras:underlay/devices/name";
+				}
+			}
+			leaf tenant {
+				type leafref {
+					path "/teras:tenants/name";
+				}
+			}
+			leaf switch_port {
+				type string;
+			}
+			leaf host_port {
+				type string;
+			}
+			leaf mac {
+				type yang:mac-address;
+			}
+			leaf ipv4_address {
+				type inet:ip-prefix;
+			}
+			leaf ipv6_address {
+				type inet:ip-prefix;
+			}
+			leaf vxlan {
+				type string;
+			}
+			leaf vni {
+				type uint32 {
+					range "1..16777215";
+				}
 			}
 		}
 	}

@@ -194,8 +194,10 @@ class OpenFlowNetwork(Network):
                     container.start()
                     container.reload()
 
-                    devices_by_name[host]["mgmt_ipv4"] = sw_v4
-                    devices_by_name[host]["mgmt_ipv6"] = sw_v6
+                    prefix_v4 = self.controller.mgmt_v4_net.prefixlen
+                    prefix_v6 = self.controller.mgmt_v6_net.prefixlen
+                    devices_by_name[host]["mgmt_ipv4"] = f"{sw_v4}/{prefix_v4}"
+                    devices_by_name[host]["mgmt_ipv6"] = f"{sw_v6}/{prefix_v6}"
                     print(f"[+] Built {host} ({host_type}) [{sw_v4}, {sw_v6}], ID: {container.id[:8]}")
 
                 elif host_type == "host":
@@ -222,9 +224,34 @@ class OpenFlowNetwork(Network):
 
             config["docker_containers"].append(container)
 
+    @staticmethod
+    def _safe_interface_mac(pid: int | None, ifname: str) -> str | None:
+        if not pid:
+            return None
+        try:
+            mac = read_interface_mac(pid, ifname)
+            return mac if isinstance(mac, str) and mac else None
+        except Exception:
+            return None
+
     def _configure_ovs_switches(self) -> None:
         devices = self.config["teras:underlay"]["devices"]
         self.switch_to_dpid.clear()
+        ctrl_v4 = f"{self.controller.controller_ip}/{self.controller.mgmt_v4_net.prefixlen}"
+        ctrl_v6 = f"{self.controller.controller_ipv6}/{self.controller.mgmt_v6_net.prefixlen}"
+        self.config["teras:underlay"]["controller"] = {
+            "name": self.controller.container_name,
+            "ipv4_address": ctrl_v4,
+            "ipv6_address": ctrl_v6,
+            "openflow_port": self.controller.openflow_port,
+            "rest_port": self.controller.rest_port,
+            "mgmt_network": self.controller.mgmt_network_name,
+        }
+        s2c = self.config.setdefault("teras:connections", {}).setdefault(
+            "switch-to-controller", []
+        )
+        s2c.clear()
+
         for idx, device in enumerate(devices, start=1):
             sw_name = device["name"]
             dpid = switch_dpid(idx)
@@ -239,6 +266,29 @@ class OpenFlowNetwork(Network):
             )
             self.switch_to_dpid[sw_name] = device_id
             device["dpid"] = device_id
+
+            pid = container.attrs.get("State", {}).get("Pid")
+            mgmt_mac = self._safe_interface_mac(pid, "eth0")
+            self._record_device_interface(
+                sw_name,
+                "eth0",
+                ipv4_address=device.get("mgmt_ipv4"),
+                ipv6_address=device.get("mgmt_ipv6"),
+                mac=mgmt_mac,
+            )
+            s2c_entry = {
+                "src": sw_name,
+                "dst": self.controller.container_name,
+                "dst_ipv4": ctrl_v4,
+                "dst_ipv6": ctrl_v6,
+                "openflow_port": self.controller.openflow_port,
+            }
+            if device.get("mgmt_ipv4"):
+                s2c_entry["src_ipv4"] = device["mgmt_ipv4"]
+            if device.get("mgmt_ipv6"):
+                s2c_entry["src_ipv6"] = device["mgmt_ipv6"]
+            s2c.append(s2c_entry)
+
             print(f"[+] Configured OVS br0 on {sw_name} (DPID {device_id})")
 
     def _configure_of_s2s_veth(
@@ -291,6 +341,16 @@ class OpenFlowNetwork(Network):
                     ipr_sw.close()
                 attach_port_to_ovs(container, ifname)
 
+            for dev_name, dev_pid, ifname in (
+                (src, src_pid, src_veth_name),
+                (dst, dst_pid, dst_veth_name),
+            ):
+                self._record_device_interface(
+                    dev_name,
+                    ifname,
+                    mac=self._safe_interface_mac(dev_pid, ifname),
+                )
+
             config["teras:connections"]["s2s_detailed"].append(
                 {
                     "src": src,
@@ -311,11 +371,14 @@ class OpenFlowNetwork(Network):
         switch_list = [d["name"] for d in config["teras:underlay"]["devices"]]
 
         host_tenant: dict[str, str] = {}
+        host_vni: dict[str, int] = {}
         host_ipv4: dict[str, str] = {}
         host_ipv6: dict[str, str] = {}
         for tenant in config["teras:tenants"]:
             for h in tenant["hosts"]:
                 host_tenant[h["name"]] = tenant["name"]
+                if "vni" in tenant:
+                    host_vni[h["name"]] = tenant["vni"]
                 host_ipv4[h["name"]] = h["ipv4_address"]
                 host_ipv6[h["name"]] = h["ipv6_address"]
 
@@ -379,18 +442,33 @@ class OpenFlowNetwork(Network):
                 ipr_host_ns.close()
 
             host_mac = read_interface_mac(host_pid, host_veth_name)
-            config["teras:connections"]["h2s_detailed"].append(
-                {
-                    "host": host_device,
-                    "switch": switch_device,
-                    "tenant": host_tenant[host_device],
-                    "switch_port": switch_veth_name,
-                    "host_port": host_veth_name,
-                    "mac": host_mac,
-                    "ipv4_address": host_ipv4[host_device],
-                    "ipv6_address": host_ipv6[host_device],
-                }
+            switch_mac = self._safe_interface_mac(switch_pid, switch_veth_name)
+            vni_value = host_vni.get(host_device)
+            vxlan_name = f"vni-{vni_value}" if vni_value is not None else host_tenant[host_device]
+
+            self._record_device_interface(switch_device, switch_veth_name, mac=switch_mac)
+            self._record_host_runtime_info(
+                host_device,
+                interface=host_veth_name,
+                mac=host_mac,
+                vxlan=vxlan_name,
+                vni=vni_value,
             )
+
+            h2s_entry = {
+                "host": host_device,
+                "switch": switch_device,
+                "tenant": host_tenant[host_device],
+                "switch_port": switch_veth_name,
+                "host_port": host_veth_name,
+                "mac": host_mac,
+                "ipv4_address": host_ipv4[host_device],
+                "ipv6_address": host_ipv6[host_device],
+                "vxlan": vxlan_name,
+            }
+            if vni_value is not None:
+                h2s_entry["vni"] = vni_value
+            config["teras:connections"]["h2s_detailed"].append(h2s_entry)
             next_veth_index += 1
             print(
                 f"[+] Wired {host_device} ({host_mac}) -> {switch_device}:{switch_veth_name} "

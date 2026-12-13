@@ -1,11 +1,16 @@
 import tempfile
 import socket
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import yaml
+
+from config_verification import verify, verify_running_config
 from network import InvalidConfigError, Network, read_config
+from openflow_network import OpenFlowNetwork
 
 
 def minimal_intent():
@@ -264,6 +269,194 @@ class RuntimeObservationTests(unittest.TestCase):
 
         self.assertIn("container:S1", snapshot.resources)
         self.assertFalse(any(key.startswith("route:") for key in snapshot.resources))
+
+
+class YangAndRunningConfigTests(unittest.TestCase):
+    def sample_intent(self):
+        return {
+            "teras:underlay": {
+                "ipv4_address": "10.0.0.0/8",
+                "ipv6_address": "2001:2616::/48",
+                "devices": [
+                    {"name": "S1", "type": "bridge"},
+                    {"name": "S2", "type": "bridge"},
+                ],
+            },
+            "teras:tenants": [
+                {
+                    "name": "csnet",
+                    "vni": 100,
+                    "ipv4_address": "10.16.0.0/24",
+                    "ipv6_address": "fd00:2616::/64",
+                    "hosts": [
+                        {
+                            "name": "csnet-PC1",
+                            "ipv4_address": "10.16.0.1/24",
+                            "ipv6_address": "fd00:2616::1/64",
+                        }
+                    ],
+                }
+            ],
+            "teras:connections": {
+                "host-to-switch": [{"src": "csnet-PC1", "dst": "S1"}],
+                "switch-to-switch": [{"src": "S1", "dst": "S2"}],
+            },
+        }
+
+    def test_valid_intent_and_repo_example_pass_yang_config_validation(self):
+        self.assertTrue(verify(self.sample_intent(), ".env"))
+        example_path = Path(__file__).resolve().parents[1] / "config" / "intent.yaml.example"
+        example = yaml.safe_load(example_path.read_text(encoding="utf-8"))
+        self.assertTrue(verify(example, ".env"))
+
+    def test_controller_device_type_is_rejected_in_intent(self):
+        intent = self.sample_intent()
+        intent["teras:underlay"]["devices"].append({"name": "C1", "type": "controller"})
+        self.assertFalse(verify(intent, ".env"))
+
+    def test_readonly_fields_are_rejected_in_intent(self):
+        cases = []
+        with_controller = self.sample_intent()
+        with_controller["teras:underlay"]["controller"] = {
+            "name": "teras-onos",
+            "ipv4_address": "10.0.0.2/24",
+        }
+        cases.append(("controller", with_controller))
+
+        with_ifaces = self.sample_intent()
+        with_ifaces["teras:underlay"]["devices"][0]["interfaces"] = [
+            {"name": "v0-S1", "ipv4_address": "10.0.1.1/30"}
+        ]
+        cases.append(("device_interfaces", with_ifaces))
+
+        with_host_vxlan = self.sample_intent()
+        with_host_vxlan["teras:tenants"][0]["hosts"][0]["vxlan"] = "vxl_csnetS1"
+        cases.append(("host_vxlan", with_host_vxlan))
+
+        with_s2c = self.sample_intent()
+        with_s2c["teras:connections"]["switch-to-controller"] = [
+            {"src": "S1", "dst": "teras-onos"}
+        ]
+        cases.append(("switch_to_controller", with_s2c))
+
+        for label, invalid in cases:
+            with self.subTest(label=label):
+                self.assertFalse(verify(invalid, ".env"))
+
+    def test_openflow_running_config_requires_every_switch_connected_to_controller(self):
+        config = self.sample_intent()
+        config["teras:underlay"]["controller"] = {
+            "name": "teras-onos",
+            "ipv4_address": "10.0.0.2/24",
+            "ipv6_address": "2001:2616::2/64",
+            "openflow_port": 6653,
+            "rest_port": 8181,
+            "mgmt_network": "teras-of-mgmt",
+        }
+        config["teras:connections"]["switch-to-controller"] = [
+            {
+                "src": "S1",
+                "dst": "teras-onos",
+                "src_ipv4": "10.0.0.3/24",
+                "src_ipv6": "2001:2616::3/64",
+                "dst_ipv4": "10.0.0.2/24",
+                "dst_ipv6": "2001:2616::2/64",
+                "openflow_port": 6653,
+            }
+        ]
+        self.assertFalse(verify_running_config(config, ".env"))
+
+        config["teras:connections"]["switch-to-controller"].append(
+            {
+                "src": "S2",
+                "dst": "teras-onos",
+                "src_ipv4": "10.0.0.4/24",
+                "src_ipv6": "2001:2616::4/64",
+                "dst_ipv4": "10.0.0.2/24",
+                "dst_ipv6": "2001:2616::2/64",
+                "openflow_port": 6653,
+            }
+        )
+        self.assertTrue(verify_running_config(config, ".env"))
+
+    def test_dump_running_config_exports_clean_validated_json_and_readonly_state(self):
+        network = Network.__new__(Network)
+        network.path_to_venv = ".env"
+        network.config = deepcopy(self.sample_intent())
+        network.config["docker_containers"] = [object()]
+        network.config["container_names"] = [("bridge", "S1"), ("bridge", "S2")]
+
+        network.config["teras:underlay"]["devices"][0]["dummy_address"] = "10.0.0.1/32"
+        network.config["teras:underlay"]["devices"][0]["dummy_ipv6_address"] = "2001:2616::1/128"
+        network._record_device_interface(
+            "S1",
+            "v0-S1",
+            ipv4_address="10.0.0.129/30",
+            ipv6_address="2001:2616:0:1::1/64",
+        )
+        network._record_device_interface("S1", "vxl_csnetS1")
+        network._record_host_runtime_info(
+            "csnet-PC1",
+            interface="v1-csnet-PC1",
+            mac="5e:af:1f:aa:b9:44",
+            vxlan="vxl_csnetS1",
+            vni=100,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / "running_config.txt"
+            exported = network.dump_running_config(str(out_path))
+            disk_payload = yaml.safe_load(out_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(exported, disk_payload)
+        self.assertNotIn("docker_containers", disk_payload)
+        self.assertNotIn("container_names", disk_payload)
+        host = disk_payload["teras:tenants"][0]["hosts"][0]
+        self.assertEqual(host["interface"], "v1-csnet-PC1")
+        self.assertEqual(host["ipv4_address"], "10.16.0.1/24")
+        self.assertEqual(host["ipv6_address"], "fd00:2616::1/64")
+        self.assertEqual(host["vxlan"], "vxl_csnetS1")
+        self.assertEqual(host["vni"], 100)
+        self.assertTrue(verify_running_config(disk_payload, ".env"))
+
+    def test_openflow_configure_ovs_switches_populates_controller_and_s2c_links(self):
+        of_net = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        of_net.path_to_venv = ".env"
+        of_net.config = deepcopy(self.sample_intent())
+        of_net.switch_to_dpid = {}
+        of_net.controller = SimpleNamespace(
+            container_name="teras-onos",
+            controller_ip="10.0.0.2",
+            controller_ipv6="2001:2616::2",
+            mgmt_v4_net=SimpleNamespace(prefixlen=24),
+            mgmt_v6_net=SimpleNamespace(prefixlen=64),
+            openflow_port=6653,
+            rest_port=8181,
+            mgmt_network_name="teras-of-mgmt",
+        )
+        for idx, dev in enumerate(of_net.config["teras:underlay"]["devices"], start=3):
+            dev["mgmt_ipv4"] = f"10.0.0.{idx}/24"
+            dev["mgmt_ipv6"] = f"2001:2616::{idx}/64"
+
+        fake_container = SimpleNamespace(attrs={"State": {"Pid": 0}})
+        of_net.client = SimpleNamespace(
+            containers=SimpleNamespace(get=lambda name: fake_container)
+        )
+
+        with patch("openflow_network.configure_ovs_bridge"):
+            of_net._configure_ovs_switches()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / "running_config.txt"
+            payload = of_net.dump_running_config(str(out_path))
+
+        self.assertEqual(payload["teras:underlay"]["controller"]["name"], "teras-onos")
+        s2c = payload["teras:connections"]["switch-to-controller"]
+        self.assertEqual([(c["src"], c["dst"]) for c in s2c], [("S1", "teras-onos"), ("S2", "teras-onos")])
+        self.assertEqual(
+            payload["teras:underlay"]["devices"][0]["interfaces"][0],
+            {"name": "eth0", "ipv4_address": "10.0.0.3/24", "ipv6_address": "2001:2616::3/64"},
+        )
 
 
 if __name__ == "__main__":
