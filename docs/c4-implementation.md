@@ -5,6 +5,11 @@ changes through APIs, and checks the running network afterward. It can be run
 from the CLI (`main.py --reconcile`) or through the FastAPI service in
 `api.py`.
 
+C4 currently reconciles the **static VXLAN topology**. Running `main.py`
+without a mode now builds the separate **OpenFlow topology** through
+`OpenFlowNetwork`; the OpenFlow implementation does not use C4's
+`ChangePipeline` or API endpoints.
+
 ## 1. Entry point: `main()`
 
 In [`main.py`](../main.py), `main()` selects the requested mode. With
@@ -26,6 +31,9 @@ network is still running.
 does it initialize the network API. `build_desired_state()` converts the
 validated intent into a normalized resource map. Resources include containers,
 underlay interfaces and links, tenant bridges, VXLAN interfaces, and routes.
+The same intent remains valid after the YANG model added read-only OpenFlow
+state because those fields are rejected in intent and accepted only in a
+running configuration.
 
 `ChangePipeline.plan()` asks `Network.observe_state()` for the current runtime
 snapshot, then passes that and the desired snapshot to `create_plan()`.
@@ -64,7 +72,8 @@ arbitrary resource operations, so callers go through the same stale-plan and
 approval checks as the CLI. Synchronous pipeline construction, network
 operations, and cleanup run on one dedicated worker thread; this keeps
 pyroute2's synchronous event loop outside FastAPI's asynchronous server loop
-and serializes access to its network handle.
+and serializes access to its network handle. The API controls the static VXLAN
+network, not the default OpenFlow network.
 
 The development server binds to `127.0.0.1` by default and has no
 authentication. Do not expose it to other machines or an untrusted network
@@ -132,6 +141,19 @@ absent from the actual snapshot and the planner proposes creating it.
 After applying, `ChangePipeline.verify()` calls `verify_network()`, which takes
 a fresh observation and compares it with desired state. The CLI reports a
 match or lists the resources that still differ.
+
+## OpenFlow runtime export
+
+The default OpenFlow build writes `config/running_config.txt` as YAML. It
+includes controller details, switch management addresses and DPIDs, interface
+names and MAC addresses, host interfaces and MAC addresses, and OpenFlow link
+details. `verify_running_config()` validates this read-only state with
+`ContentType.all`; the same data is rejected by intent validation because it
+is platform-managed rather than operator-configured.
+
+The OpenFlow runtime export is evidence for the OpenFlow implementation. C4
+verification remains a separate live-state comparison for the static VXLAN
+resources it manages.
 
 ## Manual-drift demonstration
 
