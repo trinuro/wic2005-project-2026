@@ -26,7 +26,7 @@ You can validate your intent file offline at any time with:
 
 ## YAML Schema Reference
 
-Top-level keys **must** use the `teras:` module prefix required by Yangson (`teras:underlay`, `teras:tenants`, `teras:connections`, `teras:acls`).
+Top-level keys **must** use the `teras:` module prefix required by Yangson (`teras:underlay`, `teras:tenants`, `teras:connections`, `teras:acls`, `teras:flood-protection`).
 
 ### 1. `teras:underlay`
 
@@ -127,3 +127,19 @@ teras:acls:
 - **Enforcement**:
   - In `--static` mode, [`acl_enforce.py`](../acl_enforce.py) installs `nftables` (`table bridge acl_enforce`) drop rules anchored to the source host's switch port (`iifname`) for IPv4/IPv6 destinations and optional L4 protocol/ports.
   - In OpenFlow mode, [`openflow.py`](../openflow.py) compiles `block` entries into priority `45000` OpenFlow 1.3 drop flows on the source host's ingress switch.
+
+### 5. `teras:flood-protection` (optional, always on)
+
+Temporarily blocks a host that sends too many new requests (ping, TCP SYN or UDP, on any port). It is **always on**: leave the section out to use the defaults below, or set your own limits. There is no setting to turn it off.
+
+```yaml
+teras:flood-protection:
+  packets-per-second: 1000
+  burst: 100
+  block-seconds: 60
+```
+
+- `packets-per-second` (default `1000`): how many new requests per second a host may keep sending.
+- `burst` (default `100`): extra requests forgiven in a short spike. It must be at least `1`, because nftables rejects `0`.
+- `block-seconds` (default `60`, range `5..3600`): how long the host loses all its traffic.
+- **Enforcement**: [`flood_guard.py`](../flood_guard.py) installs `nftables` rules in `--static` and default OpenFlow mode. `--reconcile` and `api.py` do not apply them.
