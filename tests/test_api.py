@@ -136,9 +136,12 @@ class ApiTests(unittest.TestCase):
         self.assertIn("/plans/{plan_id}/apply", schema["paths"])
         self.assertIn("/verification", schema["paths"])
         checked_in_schema = json.loads(
-            (Path(__file__).resolve().parents[1] / "docs" / "openapi.json").read_text(
-                encoding="utf-8"
-            )
+            (
+                Path(__file__).resolve().parents[1]
+                / "docs"
+                / "evidence"
+                / "openapi.json"
+            ).read_text(encoding="utf-8")
         )
         self.assertEqual(checked_in_schema, schema)
 

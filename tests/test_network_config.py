@@ -458,6 +458,81 @@ class YangAndRunningConfigTests(unittest.TestCase):
             {"name": "eth0", "ipv4_address": "10.0.0.3/24", "ipv6_address": "2001:2616::3/64"},
         )
 
+    def test_openflow_running_config_yaml_contains_standardized_runtime_fields(self):
+        config = self.sample_intent()
+        config["teras:underlay"]["controller"] = {
+            "name": "teras-onos",
+            "ipv4_address": "10.0.0.2/24",
+            "ipv6_address": "2001:2616::2/64",
+            "openflow_port": 6653,
+            "rest_port": 8181,
+            "mgmt_network": "teras-of-mgmt",
+        }
+        config["teras:underlay"]["devices"][0].update(
+            {
+                "dummy_address": "10.0.0.1/32",
+                "dummy_ipv6_address": "2001:2616::1/128",
+                "mgmt_ipv4": "10.0.0.3/24",
+                "mgmt_ipv6": "2001:2616::3/64",
+                "dpid": "of:0000000000000001",
+                "interfaces": [
+                    {
+                        "name": "v0-S1",
+                        "ipv4_address": "10.0.0.129/30",
+                        "ipv6_address": "2001:2616:0:1::1/64",
+                        "mac": "02:00:00:00:00:01",
+                    }
+                ],
+            }
+        )
+        config["teras:connections"]["switch-to-controller"] = [
+            {
+                "src": "S1",
+                "dst": "teras-onos",
+                "src_ipv4": "10.0.0.3/24",
+                "src_ipv6": "2001:2616::3/64",
+                "dst_ipv4": "10.0.0.2/24",
+                "dst_ipv6": "2001:2616::2/64",
+                "openflow_port": 6653,
+            },
+            {
+                "src": "S2",
+                "dst": "teras-onos",
+                "src_ipv4": "10.0.0.4/24",
+                "src_ipv6": "2001:2616::4/64",
+                "dst_ipv4": "10.0.0.2/24",
+                "dst_ipv6": "2001:2616::2/64",
+                "openflow_port": 6653,
+            },
+        ]
+        config["teras:tenants"][0]["hosts"][0].update(
+            {
+                "interface": "v1-csnet-PC1",
+                "mac": "02:00:00:00:00:11",
+                "vxlan": "vni-100",
+                "vni": 100,
+            }
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "running_config.yaml"
+            network = Network.__new__(Network)
+            network.path_to_venv = ".env"
+            network.config = config
+            exported = network.dump_running_config(str(path))
+            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(exported, loaded)
+        self.assertEqual(
+            loaded["teras:underlay"]["devices"][0]["interfaces"][0]["mac"],
+            "02:00:00:00:00:01",
+        )
+        self.assertEqual(
+            loaded["teras:tenants"][0]["hosts"][0]["mac"],
+            "02:00:00:00:00:11",
+        )
+        self.assertTrue(verify_running_config(loaded, ".env"))
+
 
 if __name__ == "__main__":
     unittest.main()
