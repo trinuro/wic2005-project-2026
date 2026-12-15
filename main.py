@@ -60,7 +60,7 @@ def main(args):
 
                 network = OpenFlowNetwork(args.intent_file, args.venv)
                 if not network.build_openflow():
-                    raise RunTimeError("Failed to build OpenFlowNetwork!")
+                    raise RuntimeError("Failed to build OpenFlowNetwork!")
 
         while input("Exit [y/n]? ").strip().lower() not in ("y", "yes"):
             pass
