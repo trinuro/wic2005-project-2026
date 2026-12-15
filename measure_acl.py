@@ -1,9 +1,11 @@
-"""Probe both ACL backends through the same Network host containers."""
+"""Run the same dual-stack ACL checks on static VXLAN or main.py's ONOS network."""
 
 import ipaddress
 import re
+from pathlib import Path
 
-from access_control import blocked_destinations
+from access_control import blocked_destinations, run_command
+from monitoring import ofctl, running_openflow
 
 
 def _ping(container, address, count):
@@ -118,31 +120,76 @@ def measure_acl(network, source: str, allowed_target: str, blocked_target: str) 
     return all(row["passed"] for row in results)
 
 
+def _save_rules(network, source, mode, path):
+    config = network.config
+    link = next(link for link in config["teras:connections"]["h2s_detailed"]
+                if link["host"] == source)
+    switch = link["switch"]
+    container = next(c for c in config["docker_containers"] if c.name == switch)
+    if mode == "openflow":
+        rules = ofctl(container, "dump-flows")
+        label = f"{switch}/br0 flow table"
+    else:
+        from acl_enforce import TABLE
+
+        port = link["switch_port"]
+        container.reload()
+        pid = container.attrs["State"]["Pid"]
+        if not pid:
+            raise RuntimeError(f"{switch} is not running")
+        ns = ("nsenter", "--target", str(pid), "--net")
+        tc = run_command(*ns, "tc", "-s", "filter", "show", "dev", port, "ingress")
+        if not tc:
+            raise RuntimeError(f"No ingress filters found on {switch}/{port}")
+        nft = run_command(*ns, "nft", "list", "table", "bridge", TABLE)
+        rules = f"# {switch}/{port} ingress (tc -s)\n{tc}\n\n# {switch} nftables\n{nft}\n"
+        label = f"{switch}/{port} static rules"
+    path.write_text(rules, encoding="utf-8")
+    print(f"[C3] Saved {label} to {path}", flush=True)
+
+
 def main(argv=None) -> int:
     import argparse
 
-    parser = argparse.ArgumentParser(description="Build the C3 network and measure its ACL rules.")
+    parser = argparse.ArgumentParser(description="Test ACLs on the running main.py OpenFlow network or a separate static baseline.")
     parser.add_argument("--acl", choices=("static", "openflow"), required=True)
-    parser.add_argument("-f", "--intent-file", default="config/intent.yaml")
+    parser.add_argument("-f", "--intent-file", help="Static VXLAN only (default: config/intent.yaml)")
     parser.add_argument("--venv", default=".env")
-    parser.add_argument("--underlay", choices=("ipv4", "ipv6"), default="ipv4")
+    parser.add_argument("--underlay", choices=("ipv4", "ipv6"), help="Static VXLAN only")
+    parser.add_argument("--rules-log", type=Path, help="Overwrite with tc/nftables rules or OpenFlow flows after probing")
     parser.add_argument("source")
     parser.add_argument("allowed_target")
     parser.add_argument("blocked_target")
     args = parser.parse_args(argv)
 
-    from network import Network
-
-    network = Network(args.intent_file, args.venv)
+    if args.acl == "openflow" and (args.underlay or args.intent_file):
+        parser.error("Pass -f to main.py for OpenFlow. --underlay applies only to --acl static.")
+    hosts = (args.source, args.allowed_target, args.blocked_target)
     try:
-        if not network.build_static(ipv4_underlay=args.underlay == "ipv4", acl_mode=args.acl):
-            return 1
-        passed = measure_acl(network, args.source, args.allowed_target, args.blocked_target)
-        return 0 if passed else 1
+        if args.acl == "openflow":
+            with running_openflow(args.venv) as network:
+                passed = measure_acl(network, *hosts)
+                if args.rules_log:
+                    _save_rules(network, args.source, args.acl, args.rules_log)
+                return 0 if passed else 1
+
+        from network import Network
+
+        network = Network(args.intent_file or "config/intent.yaml", args.venv)
+        try:
+            if not network.build_static(ipv4_underlay=args.underlay != "ipv6", acl_mode="static"):
+                return 1
+            passed = measure_acl(network, *hosts)
+            if args.rules_log:
+                _save_rules(network, args.source, args.acl, args.rules_log)
+            return 0 if passed else 1
+        finally:
+            network.shutdown()
     except KeyboardInterrupt:
         return 130
-    finally:
-        network.shutdown()
+    except (OSError, RuntimeError) as error:
+        print(f"[C3] {error}")
+        return 1
 
 
 if __name__ == "__main__":
