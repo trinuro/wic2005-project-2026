@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Teras Hub Network Change API",
-    "description": "Validate intent, preview network changes, require explicit approval, apply changes through Docker and pyroute2, and verify runtime state.",
+    "description": "Validate intent, preview network changes, require explicit approval, apply changes through the selected network backend, and verify runtime state.",
     "version": "1.0.0"
   },
   "paths": {
@@ -32,6 +32,24 @@
         ],
         "summary": "Create a plan from validated intent and observed state",
         "operationId": "create_plan_plans_post",
+        "parameters": [
+          {
+            "name": "intent_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Intent Id"
+            }
+          }
+        ],
         "responses": {
           "201": {
             "description": "Successful Response",
@@ -39,6 +57,163 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PlanResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/intents": {
+      "get": {
+        "tags": [
+          "intent"
+        ],
+        "summary": "List saved intent versions",
+        "operationId": "list_intents_intents_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/IntentResponse"
+                  },
+                  "type": "array",
+                  "title": "Response List Intents Intents Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "intent"
+        ],
+        "summary": "Validate and save a new intent version",
+        "operationId": "create_intent_intents_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/acls": {
+      "post": {
+        "tags": [
+          "intent"
+        ],
+        "summary": "Add an ACL and create a plan for the resulting intent",
+        "operationId": "add_acl_acls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ACLRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ACLChangeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/acls/{name}": {
+      "delete": {
+        "tags": [
+          "intent"
+        ],
+        "summary": "Delete an ACL and create a plan for the resulting intent",
+        "operationId": "delete_acl_acls__name__delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ACLChangeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -176,6 +351,50 @@
   },
   "components": {
     "schemas": {
+      "ACLChangeResponse": {
+        "properties": {
+          "intent": {
+            "$ref": "#/components/schemas/IntentResponse"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/PlanResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "intent",
+          "plan"
+        ],
+        "title": "ACLChangeResponse"
+      },
+      "ACLRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "src": {
+            "type": "string",
+            "title": "Src"
+          },
+          "dst": {
+            "type": "string",
+            "title": "Dst"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "src",
+          "dst",
+          "action"
+        ],
+        "title": "ACLRequest"
+      },
       "ApplyRequest": {
         "properties": {
           "approved": {
@@ -270,6 +489,44 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "IntentRequest": {
+        "properties": {
+          "intent": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Intent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "intent"
+        ],
+        "title": "IntentRequest"
+      },
+      "IntentResponse": {
+        "properties": {
+          "intent_id": {
+            "type": "string",
+            "title": "Intent Id"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "intent": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Intent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "intent_id",
+          "path",
+          "intent"
+        ],
+        "title": "IntentResponse"
       },
       "PlanResponse": {
         "properties": {

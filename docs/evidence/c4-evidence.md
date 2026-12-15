@@ -2,9 +2,9 @@
 
 ## Scope
 
-C4 validates, plans, approves, applies, and verifies the static VXLAN
-topology. The default `main.py` mode now builds the separate OpenFlow topology;
-the OpenFlow build has its own runtime export and connectivity evidence.
+C4 validates, plans, approves, applies, and verifies OpenFlow policy by default.
+The same pipeline can target the static VXLAN topology with
+`--network-mode static` or `--reconcile --static`.
 
 ## Automated validation
 
@@ -12,7 +12,7 @@ The merged implementation was verified with:
 
 ```text
 .env/bin/python -m unittest discover -s tests -v
-Ran 55 tests in 0.762s
+Ran 64 tests
 
 OK
 ```
@@ -25,9 +25,10 @@ The updated intent was also validated:
 ```
 
 The tests cover intent validation, deterministic plans, approval, stale-plan
-rejection, API behavior, runtime observation, and standardized OpenFlow
-running-config YAML. The generated OpenAPI snapshot is checked against the live
-FastAPI schema.
+rejection, API behavior, OpenFlow policy snapshots, intent versioning, direct
+ACL changes, topology rebuild selection, static backend selection, runtime
+observation, and standardized OpenFlow running-config YAML. The generated
+OpenAPI snapshot is checked against the live FastAPI schema.
 
 ## C4 REST API run
 
@@ -57,9 +58,64 @@ applied: 0
 verification.matches: true
 ```
 
-This demonstrates the approved plan/apply/verify workflow and idempotency:
-the first approved plan created 47 resources, while the next plan made no
-changes and remained verified.
+This demonstrates the approved plan/apply/verify workflow and idempotency for
+the static VXLAN backend.
+
+The OpenFlow API also supports:
+
+- `POST /intents` to validate and save a new intent version without replacing
+  `config/intent.yaml`;
+- `POST /plans?intent_id=<id>` to plan a saved intent;
+- `POST /acls` and `DELETE /acls/{name}` to create a new intent version and
+  plan an ACL change.
+
+The original intent remains unchanged; generated files are stored under
+`config/intents/`.
+
+## OpenFlow C4 API run
+
+The API was run with `--network-mode openflow` in a privileged container.
+The live sequence was:
+
+```text
+POST /plans
+changes: 1 create (openflow-policy:current)
+
+POST /plans/<plan-id>/apply
+applied: 1
+verification.matches: true
+
+DELETE /acls/Block-PC1-to-PC3
+intent_id: 81feb61a-084c-4897-867e-f72634a40c37
+plan changes: 1 update (openflow-policy:current)
+
+POST /plans/<acl-plan-id>/apply
+applied: 1
+verification.matches: true
+
+GET /verification
+matches: true
+```
+
+After the ACL deletion, ONOS reported 54 app-owned flows and zero priority
+`45000` ACL-drop rules. The original `config/intent.yaml` still contained the
+ACL, while the generated version at
+`config/intents/81feb61a-084c-4897-867e-f72634a40c37.yaml` contained
+`teras:acls: []`. The API shutdown removed the ONOS controller, switches,
+hosts, and management network.
+
+### OpenFlow topology rebuild
+
+A second live API run created a validated two-switch intent version, planned
+one `openflow-policy:current` update, and approved it. The pipeline:
+
+1. removed the existing three-switch topology;
+2. recreated ONOS and the two-switch topology;
+3. installed 26 OpenFlow rules;
+4. verified runtime state matched the new intent.
+
+The rebuilt runtime contained `S1` and `S2` but no `S3`, and `/verification`
+reported no differences. The API shutdown removed the rebuilt topology.
 
 ## OpenFlow live run
 

@@ -19,9 +19,11 @@ def main(args):
     status = 0
     try:
         if args.reconcile:
+            network_factory = Network if args.static else OpenFlowNetwork
             pipeline = ChangePipeline(
                 args.intent_file,
                 args.venv,
+                network_factory=network_factory,
                 ipv4_underlay=args.underlay == "ipv4",
             )
             network = pipeline.network
@@ -78,11 +80,10 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    build_modes = parser.add_mutually_exclusive_group()
-    build_modes.add_argument(
+    parser.add_argument(
         "--static", action="store_true", help="Build the legacy static network"
     )
-    build_modes.add_argument(
+    parser.add_argument(
         "--reconcile",
         action="store_true",
         help="Preview and optionally apply an incremental C4 change plan",

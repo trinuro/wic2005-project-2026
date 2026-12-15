@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -387,9 +388,81 @@ class ChangePipeline:
         ipv4_underlay: bool = True,
     ):
         self.intent = read_config(intent_file, path_to_venv)
-        self.desired = build_desired_state(self.intent)
         self.network = network_factory(validated_config=self.intent)
         self.network.ipv4_underlay = ipv4_underlay
+        self.desired = self._build_desired_state()
+
+    def _build_desired_state(self) -> NetworkSnapshot:
+        builder = getattr(self.network, "desired_snapshot", None)
+        if builder is not None:
+            snapshot = builder()
+            if isinstance(snapshot, NetworkSnapshot):
+                return snapshot
+        return build_desired_state(self.intent)
+
+    def replace_intent(self, intent: dict[str, Any]) -> None:
+        """Replace the active desired intent without discarding runtime state."""
+        validated = deepcopy(intent)
+        current_config = self.network.config
+        runtime_connection_fields = {
+            "s2s_detailed",
+            "h2s_detailed",
+            "switch-to-controller",
+        }
+        merged = deepcopy(validated)
+        merged["docker_containers"] = current_config.get("docker_containers", [])
+        merged["container_names"] = current_config.get("container_names", [])
+        for key in ("teras:underlay", "teras:tenants", "teras:connections"):
+            if key not in current_config:
+                continue
+            if key == "teras:connections":
+                merged.setdefault(key, {})
+                for detail in runtime_connection_fields:
+                    if detail in current_config[key]:
+                        merged[key][detail] = deepcopy(current_config[key][detail])
+            elif key == "teras:underlay":
+                merged.setdefault(key, {})
+                if "controller" in current_config[key]:
+                    merged[key]["controller"] = deepcopy(
+                        current_config[key]["controller"]
+                    )
+                for device in merged[key].get("devices", []):
+                    current_devices = {
+                        item["name"]: item for item in current_config[key].get("devices", [])
+                    }
+                    runtime_device = current_devices.get(device["name"], {})
+                    for field in (
+                        "dummy_address",
+                        "dummy_ipv6_address",
+                        "mgmt_ipv4",
+                        "mgmt_ipv6",
+                        "dpid",
+                        "interfaces",
+                    ):
+                        if field in runtime_device:
+                            device[field] = deepcopy(runtime_device[field])
+            elif key == "teras:tenants":
+                merged.setdefault(key, [])
+                current_tenants = {
+                    item["name"]: item for item in current_config[key]
+                }
+                for tenant in merged[key]:
+                    current_tenant = current_tenants.get(tenant["name"], {})
+                    current_hosts = {
+                        item["name"]: item for item in current_tenant.get("hosts", [])
+                    }
+                    for host in tenant.get("hosts", []):
+                        runtime_host = current_hosts.get(host["name"], {})
+                        for field in ("interface", "mac", "vxlan", "vni"):
+                            if field in runtime_host:
+                                host[field] = deepcopy(runtime_host[field])
+
+        self.intent = validated
+        self.network.config = merged
+        set_intent_config = getattr(self.network, "set_intent_config", None)
+        if set_intent_config is not None:
+            set_intent_config(validated)
+        self.desired = self._build_desired_state()
 
     def plan(self) -> ChangePlan:
         return create_plan(self.desired, self.network.observe_state())
@@ -402,7 +475,9 @@ class ChangePipeline:
             raise StalePlanError(
                 "Runtime state changed after planning; create a new plan."
             )
-        return apply_plan(self.network, plan)
+        result = apply_plan(self.network, plan)
+        self.desired = self._build_desired_state()
+        return result
 
     def verify(self) -> VerificationResult:
         return verify_network(self.network, self.desired)

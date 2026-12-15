@@ -28,9 +28,10 @@ sudo .env/bin/python api.py --intent-file config/intent.yaml
 | `--venv` | Path to the Python virtual environment containing `share/yang/modules/ietf`. | `.env` |
 | `--host` | Bind address for Uvicorn. | `127.0.0.1` |
 | `--port` | TCP port to listen on. | `8000` |
-| `--underlay` | Underlay IP family (`ipv4` or `ipv6`) for VXLAN VTEP bindings. | `ipv4` |
+| `--underlay` | Underlay IP family (`ipv4` or `ipv6`) for VXLAN VTEP bindings in static mode. | `ipv4` |
+| `--network-mode` | C4 backend: `openflow` or `static`. | `openflow` |
 
-`api.py` also exposes a module-level ASGI `app` created via `create_app()` with default arguments (`config/intent.yaml`, `.env`, `ipv4_underlay=True`).
+`api.py` also exposes a module-level ASGI `app` created via `create_app()` with default arguments (`config/intent.yaml`, `.env`, `ipv4_underlay=True`, `OpenFlowNetwork`).
 
 ### Lifecycle, Concurrency & Security
 
@@ -59,9 +60,47 @@ Check whether the API service is running.
 
 - **200 OK**: `{"status": "ok"}`
 
+### `POST /intents`
+
+Validate and save a new intent version without replacing `config/intent.yaml`.
+The response contains a generated `intent_id` and a file under
+`config/intents/`.
+
+- **Request Body** (`IntentRequest`): `{"intent": {...}}`
+- **201 Created** (`IntentResponse`)
+- **422 Unprocessable Entity**: YANG or ACL validation failed
+
+### `GET /intents`
+
+List the original intent and all saved intent versions currently known by this
+API process.
+
+### `POST /acls`
+
+Add a validated ACL to the active intent, save a new intent version, activate
+it, and immediately create a plan. The response includes both the new intent
+and plan.
+
+- **Request Body** (`ACLRequest`):
+  ```json
+  {
+    "name": "Block-PC1-to-PC2",
+    "src": "csnet-PC1",
+    "dst": "csnet-PC2",
+    "action": "block"
+  }
+  ```
+- **409 Conflict**: the ACL name already exists.
+
+### `DELETE /acls/{name}`
+
+Remove an ACL, save a new intent version, activate it, and create a plan.
+
 ### `POST /plans`
 
 Observe current runtime state, diff it against the validated desired state, store the resulting plan under a generated UUID, and return it.
+
+Pass `?intent_id=<id>` to activate a saved intent version before planning.
 
 - **201 Created** (`PlanResponse`):
   ```json

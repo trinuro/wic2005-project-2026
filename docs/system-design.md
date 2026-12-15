@@ -11,12 +11,12 @@ For quick-start usage, see [README.md](../README.md), the [CLI Guide (`main.py`)
 Teras Hub supports **two distinct data/control-plane architectures** driven from the same YANG-validated `config/intent.yaml` intent model:
 
 1. **OpenFlow SDN Network (`OpenFlowNetwork` — `main.py` default)**: L2-switched Open vSwitch (`br0`) containers controlled out-of-band by an ONOS controller container (`teras-onos`) over OpenFlow 1.3.
-2. **Static & C4 VXLAN Overlay Network (`Network` / `ChangePipeline` — `main.py --static`, `main.py --reconcile`, `api.py`)**: Routed IP underlay between `alpine:latest` switches carrying per-tenant Linux bridges and VXLAN (UDP/4789) tunnels.
+2. **Static VXLAN Overlay Network (`Network` / `ChangePipeline` — `main.py --static`, `main.py --reconcile --static`, `api.py --network-mode static`)**: Routed IP underlay between `alpine:latest` switches carrying per-tenant Linux bridges and VXLAN (UDP/4789) tunnels.
 
 | Dimension | OpenFlow Network (`main.py` default) | Static / C4 VXLAN Network (`--static`, `--reconcile`, `api.py`) |
 | --- | --- | --- |
 | **Switch container** | `teras-ovs-switch:latest` (Alpine 3.19 + OVS + FRR), attached to `teras-of-mgmt` (`eth0`) | `alpine:latest` with `network="none"`, IPv4/IPv6 forwarding enabled |
-| **Control plane** | ONOS container (`teras-onos`) + flow compiler (`openflow.py`) via OpenFlow 1.3 (`:6653`) & REST (`:8181`) | Static `pyroute2` Netlink provisioning (`network.py`) or C4 `ChangePipeline` (`change_pipeline.py`) |
+| **Control plane** | ONOS container (`teras-onos`) + C4 policy reconciliation / flow compiler (`openflow.py`) via OpenFlow 1.3 (`:6653`) & REST (`:8181`) | Static `pyroute2` Netlink provisioning (`network.py`) or C4 `ChangePipeline` (`change_pipeline.py`) |
 | **Switch forwarding** | Single OVS bridge `br0` (`fail-mode=secure`) programmed with `table=0` OpenFlow rules | Per-tenant Linux bridge `br_<tenant>_<switch>` + VXLAN `vxl_<tenant><switch>` (UDP/4789) + static `/32` & `/128` routes |
 | **Switch underlay topology** | Any connected graph (`>= 1` link per switch when `> 1` switch) | Full-mesh switch-to-switch links required |
 | **Tenant isolation** | Per-tenant MAC/port unicast & spanning-tree broadcast rules in ONOS | Per-tenant VNI (`vni`), bridge, and VXLAN FDB entries |
@@ -256,24 +256,24 @@ When `python main.py --static` runs, `Network.build_static()` executes the follo
 
 ## 7. C4 Safe Change Pipeline
 
-`main.py --reconcile` uses `change_pipeline.py` instead of calling the legacy
-bulk builder. It validates the intent once before creating the Docker/Netlink
-interface, derives a canonical desired resource map, and compares it with a
-fresh observation. The ordered plan covers labeled containers, dummy interfaces,
-tenant bridges, veth links, VXLAN interfaces and FDB peers, and static routes.
+`main.py --reconcile` uses `change_pipeline.py` and defaults to OpenFlow.
+It validates intent before creating the network interface, derives a canonical
+desired policy snapshot, and compares it with managed containers and app-owned
+ONOS flows. With `--static`, the same pipeline instead derives the legacy
+VXLAN resource map and compares it with Docker/Netlink runtime state.
 
 The operator must approve each plan. Immediately before applying, the pipeline
-observes the runtime again and rejects a stale plan. Each planned resource is
-created, updated, or removed with Docker SDK and pyroute2 calls. An empty plan
-causes no API calls. After applying, a new observation is compared with desired
-state; missing or changed resources are reported. The CLI keeps the network
-alive for another plan/apply/verify cycle, and removes containers only when the
-operator exits.
+observes the runtime again and rejects a stale plan. OpenFlow policy updates synchronize the compiled flow set through ONOS.
+Topology changes are rejected until the network is rebuilt. Static resources
+are created, updated, or removed with Docker SDK and pyroute2 calls. An empty
+plan causes no API calls. After applying, a new observation is compared with
+desired state; missing or changed resources are reported.
 
-Only resources labeled or aliased as managed by the C4 path are observed and
-reconciled. The legacy `--static` builder remains available but its unlabeled
-resources are not adopted by `--reconcile`. Runtime validation requires the
-IETF YANG modules documented in [YANG/README.md](../YANG/README.md).
+OpenFlow C4 observes managed containers and app-owned ONOS flows. Static C4
+observes resources labeled or aliased as managed by the C4 path. The legacy
+`--static` builder remains available but its unlabeled resources are not
+adopted by static reconciliation. Runtime validation requires the IETF YANG
+modules documented in [YANG/README.md](../YANG/README.md).
 
 ### FastAPI interface
 

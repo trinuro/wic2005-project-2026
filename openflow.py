@@ -460,11 +460,12 @@ class ONOSController:
 
         return port_map, link_ports
 
-    def sync_flows(self, config: dict, switch_to_dpid: dict[str, str]) -> int:
-        """
-        Compile and install tenant-isolated unicast, spanning-tree broadcast/NDP,
-        and ACL OpenFlow 1.3 rules onto ONOS for the current topology.
-        """
+    def compile_flows(
+        self,
+        config: dict,
+        switch_to_dpid: dict[str, str],
+    ) -> list[dict[str, Any]]:
+        """Compile tenant and ACL rules without changing ONOS."""
         s2s_detailed = config["teras:connections"].get("s2s_detailed", [])
         h2s_detailed = config["teras:connections"].get("h2s_detailed", [])
         acls = config.get("teras:acls") or []
@@ -635,10 +636,22 @@ class ONOSController:
                     )
                 )
 
+        return flows
+
+    def sync_flows(self, config: dict, switch_to_dpid: dict[str, str]) -> int:
+        """Compile and replace this application's OpenFlow rules."""
+        flows = self.compile_flows(config, switch_to_dpid)
         self.clear_app_flows()
         self.push_flows(flows)
         print(f"[+] Installed {len(flows)} OpenFlow rules via ONOS")
         return len(flows)
+
+    def get_app_flows(self) -> list[dict[str, Any]]:
+        encoded_app = urllib.parse.quote(self.APP_ID, safe="")
+        return self._request(
+            "GET",
+            f"/onos/v1/flows/application/{encoded_app}",
+        ).get("flows", [])
 
     @staticmethod
     def _flow_rule(

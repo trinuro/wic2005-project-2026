@@ -1,6 +1,9 @@
 import argparse
+import hashlib
+import json
 import socket
 import traceback
+from copy import deepcopy
 
 import docker
 import pyroute2
@@ -49,6 +52,8 @@ class OpenFlowNetwork(Network):
         )
         self.switch_to_dpid: dict[str, str] = {}
         self._openflow_build_started = False
+        self._runtime_acls: list[dict] = []
+        self._intent_config = deepcopy(self.config)
 
     def build_static(self, ipv4_underlay: bool = True, *, acl_mode: str | None = None) -> bool:
         raise RuntimeError(
@@ -233,6 +238,228 @@ class OpenFlowNetwork(Network):
             return mac if isinstance(mac, str) and mac else None
         except Exception:
             return None
+
+    @staticmethod
+    def _policy_spec(config: dict) -> dict:
+        connections = config["teras:connections"]
+        return {
+            "switch-to-switch": [
+                {"src": item["src"], "dst": item["dst"]}
+                for item in connections.get("switch-to-switch", [])
+            ],
+            "host-to-switch": [
+                {"src": item["src"], "dst": item["dst"]}
+                for item in connections.get("host-to-switch", [])
+            ],
+            "acls": sorted(
+                (
+                    {
+                        "name": item["name"],
+                        "src": item["src"],
+                        "dst": item["dst"],
+                        "action": item["action"],
+                    }
+                    for item in config.get("teras:acls", [])
+                ),
+                key=lambda item: item["name"],
+            ),
+        }
+
+    def _runtime_policy_spec(self) -> dict:
+        connections = self.config["teras:connections"]
+        return {
+            "switch-to-switch": [
+                {"src": item["src"], "dst": item["dst"]}
+                for item in connections.get("s2s_detailed", [])
+            ],
+            "host-to-switch": [
+                {"src": item["host"], "dst": item["switch"]}
+                for item in connections.get("h2s_detailed", [])
+            ],
+            "acls": sorted(
+                (
+                    {
+                        "name": item["name"],
+                        "src": item["src"],
+                        "dst": item["dst"],
+                        "action": item["action"],
+                    }
+                    for item in self._runtime_acls
+                ),
+                key=lambda item: item["name"],
+            ),
+        }
+
+    def set_intent_config(self, intent: dict) -> None:
+        self._intent_config = deepcopy(intent)
+
+    @staticmethod
+    def _flow_hash(flows: list[dict]) -> str:
+        normalized = []
+        for flow in flows:
+            criteria = []
+            for criterion in flow.get("selector", {}).get("criteria", []):
+                item = dict(criterion)
+                if "port" in item:
+                    item["port"] = str(item["port"])
+                if "mac" in item:
+                    item["mac"] = item["mac"].upper()
+                criteria.append(item)
+            instructions = []
+            for instruction in flow.get("treatment", {}).get(
+                "instructions", []
+            ):
+                item = dict(instruction)
+                if item.get("type") == "NOACTION":
+                    continue
+                if "port" in item:
+                    item["port"] = str(item["port"])
+                instructions.append(item)
+            normalized.append(
+                {
+                    "priority": flow["priority"],
+                    "timeout": flow.get("timeout", 0),
+                    "isPermanent": flow.get("isPermanent", True),
+                    "deviceId": flow["deviceId"],
+                    "selector": {
+                        "criteria": sorted(
+                            criteria,
+                            key=lambda item: json.dumps(
+                                item,
+                                sort_keys=True,
+                                separators=(",", ":"),
+                            ),
+                        )
+                    },
+                    "treatment": {
+                        "instructions": sorted(
+                            instructions,
+                            key=lambda item: json.dumps(
+                                item,
+                                sort_keys=True,
+                                separators=(",", ":"),
+                            ),
+                        )
+                    },
+                }
+            )
+        normalized.sort(
+            key=lambda item: json.dumps(
+                item,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+        encoded = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    def desired_snapshot(self):
+        from change_pipeline import NetworkSnapshot
+
+        policy = self._runtime_policy_spec()
+        if self._openflow_build_started:
+            policy["containers"] = {
+                name: "running"
+                for name in sorted(
+                    {
+                        self.controller.container_name,
+                        *[
+                            device["name"]
+                            for device in self.config["teras:underlay"]["devices"]
+                        ],
+                        *[
+                            host["name"]
+                            for tenant in self.config["teras:tenants"]
+                            for host in tenant["hosts"]
+                        ],
+                    }
+                )
+            }
+            policy["flow_hash"] = self._flow_hash(
+                self.controller.compile_flows(
+                    self.config,
+                    self.switch_to_dpid,
+                )
+            )
+        return NetworkSnapshot({"openflow-policy:current": policy})
+
+    def observe_state(self):
+        from change_pipeline import NetworkSnapshot
+
+        if not self._openflow_build_started:
+            return NetworkSnapshot()
+
+        policy = self._policy_spec(self.config)
+        containers = {
+            container.name: container
+            for container in self.client.containers.list(
+                all=True,
+                filters={"label": "teras.mode=openflow"},
+            )
+        }
+        expected_names = {
+            self.controller.container_name,
+            *[device["name"] for device in self.config["teras:underlay"]["devices"]],
+            *[
+                host["name"]
+                for tenant in self.config["teras:tenants"]
+                for host in tenant["hosts"]
+            ],
+        }
+        policy["containers"] = {
+            name: containers[name].status
+            for name in sorted(expected_names)
+            if name in containers
+        }
+        try:
+            policy["flow_hash"] = self._flow_hash(self.controller.get_app_flows())
+        except (docker.errors.APIError, RuntimeError):
+            policy["_drifted"] = True
+        return NetworkSnapshot({"openflow-policy:current": policy})
+
+    def apply_change(self, change):
+        if change.resource != "openflow-policy:current":
+            raise ValueError(f"Unsupported OpenFlow resource: {change.resource}")
+        if change.action == "create":
+            if self._openflow_build_started:
+                desired = self._policy_spec(self.config)
+                actual = self._runtime_policy_spec()
+                if (
+                    desired["switch-to-switch"]
+                    != actual["switch-to-switch"]
+                    or desired["host-to-switch"]
+                    != actual["host-to-switch"]
+                ):
+                    self.rebuild_openflow()
+                else:
+                    self.reconcile_openflow()
+            elif not self.build_openflow():
+                raise RuntimeError("Failed to build OpenFlow network.")
+            return
+        if change.action == "delete":
+            return
+        if change.action != "update":
+            raise ValueError(f"Unsupported OpenFlow change action: {change.action}")
+
+        before = change.before or {}
+        after = change.after or {}
+        if before.get("switch-to-switch") != after.get("switch-to-switch") or (
+            before.get("host-to-switch") != after.get("host-to-switch")
+        ):
+            self.rebuild_openflow()
+            return
+        self.reconcile_openflow()
+
+    def rebuild_openflow(self) -> None:
+        self.shutdown()
+        self.config = deepcopy(self._intent_config)
+        self.config["docker_containers"] = []
+        self.config["container_names"] = []
+        self._openflow_build_started = False
+        self._runtime_acls = []
+        self.switch_to_dpid.clear()
+        if not self.build_openflow():
+            raise RuntimeError("Failed to rebuild OpenFlow network.")
 
     def _configure_ovs_switches(self) -> None:
         devices = self.config["teras:underlay"]["devices"]
@@ -509,6 +736,9 @@ class OpenFlowNetwork(Network):
             self._configure_of_h2s_veth(host_to_switch, next_idx)
 
             self.controller.sync_flows(config, self.switch_to_dpid)
+            self._runtime_acls = [
+                dict(acl) for acl in config.get("teras:acls", [])
+            ]
             self.dump_running_config()
             return True
         except Exception as exc:
@@ -519,7 +749,11 @@ class OpenFlowNetwork(Network):
         """Recompute and reinstall OpenFlow rules after runtime config/ACL updates."""
         if not self._openflow_build_started:
             raise RuntimeError("OpenFlowNetwork has not been built.")
-        return self.controller.sync_flows(self.config, self.switch_to_dpid)
+        count = self.controller.sync_flows(self.config, self.switch_to_dpid)
+        self._runtime_acls = [
+            dict(acl) for acl in self.config.get("teras:acls", [])
+        ]
+        return count
 
     def _delete_resource(self, resource, specification):
         kind = resource.split(":", 1)[0]

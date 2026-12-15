@@ -10,14 +10,14 @@ For automated HTTP workflows, see the [REST API Guide (`api.py`)](api.md).
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--static` | Build the legacy static full-mesh VXLAN network (`Network.build_static`). Mutually exclusive with `--reconcile`. | `False` |
-| `--reconcile` | Preview, approve, apply, and verify an incremental C4 change plan (`ChangePipeline`). Mutually exclusive with `--static`. | `False` |
+| `--static` | Select the legacy static full-mesh VXLAN network. With `--reconcile`, run C4 against that backend; without it, run a one-shot static build. | `False` |
+| `--reconcile` | Preview, approve, apply, and verify an incremental C4 change plan (`ChangePipeline`). | `False` |
 | `-f`, `--intent-file` | Path to the YAML intent file. | `config/intent.yaml` |
 | `--venv` | Path to the Python virtual environment containing `share/yang/modules/ietf`. | `.env` |
 | `--underlay` | Underlay IP family (`ipv4` or `ipv6`) for VXLAN VTEP bindings in `--static` and `--reconcile` modes. | `ipv4` |
 | `--verify` | Validate the intent file with `read_config()` without initializing Docker or Netlink APIs. | `False` |
 
-If neither `--static` nor `--reconcile` (nor `--verify`) is passed, `main.py` defaults to building the **OpenFlow-managed network** via `OpenFlowNetwork.build_openflow()`.
+If neither `--static` nor `--reconcile` (nor `--verify`) is passed, `main.py` defaults to building the **OpenFlow-managed network** via `OpenFlowNetwork.build_openflow()`. Using `--reconcile` without `--static` reconciles OpenFlow policy; using both flags reconciles the static VXLAN backend.
 
 ---
 
@@ -46,17 +46,24 @@ Runs the C4 safe change pipeline ([`change_pipeline.py`](../change_pipeline.py))
 sudo .env/bin/python main.py --reconcile -f config/intent.yaml --underlay ipv4
 ```
 
+This is the OpenFlow C4 mode. For static VXLAN C4 reconciliation, add
+`--static`:
+
+```bash
+sudo .env/bin/python main.py --reconcile --static -f config/intent.yaml
+```
+
 Execution sequence:
 
 1. **Validate intent**: Calls `read_config()` before initializing Docker or Netlink handles.
-2. **Plan**: Compares derived desired state against live `Network.observe_state()` and prints the dependency-ordered actions (`CREATE`, `UPDATE`, `DELETE`, or `No changes`).
+2. **Plan**: Compares derived desired state against live `OpenFlowNetwork.observe_state()` (or `Network.observe_state()` with `--static`) and prints the dependency-ordered actions (`CREATE`, `UPDATE`, `DELETE`, or `No changes`).
 3. **Approve**: Prompts `Apply this plan? [y/N]`. Answering anything other than `y`/`yes` skips `apply()`.
-4. **Stale-plan check & Apply**: Re-observes runtime immediately before applying; if live state drifted since preview, raises `StalePlanError`, refuses to apply, and prompts to create a fresh plan. Otherwise applies each change via Docker SDK and `pyroute2`.
+4. **Stale-plan check & Apply**: Re-observes runtime immediately before applying; if live state drifted since preview, raises `StalePlanError`, refuses to apply, and prompts to create a fresh plan. OpenFlow policy changes are synchronized through ONOS; static changes use Docker SDK and `pyroute2`.
 5. **Verify**: Captures a fresh observation and prints whether runtime state matches intent (or lists per-resource differences).
 6. **Repeat or Hold**: Prompts `Create another plan? [y/N]`. Saying no drops into `Exit [y/n]?` while the network stays live.
 
 Notes:
-- Only containers labeled `teras.managed=true` and interfaces with `teras-managed:` aliases are observed and reconciled; unlabeled resources from `--static` are not adopted.
+- OpenFlow C4 observes managed containers, the app-owned ONOS flow set, and runtime topology/policy. Static C4 observes containers labeled `teras.managed=true` and interfaces with `teras-managed:` aliases.
 - See [C4 Implementation](c4-implementation.md) for architecture details and a live drift-repair walkthrough.
 
 ### 3. Static Full-Mesh VXLAN Mode (`--static`)
