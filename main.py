@@ -3,7 +3,7 @@ import traceback
 
 from change_pipeline import ChangePipeline, StalePlanError, format_plan
 from network import InvalidConfigError, Network, read_config
-
+from openflow_network import OpenFlowNetwork
 
 def main(args):
     if args.verify:
@@ -25,6 +25,7 @@ def main(args):
                 ipv4_underlay=args.underlay == "ipv4",
             )
             network = pipeline.network
+            print("[!] C6 flood protection is not applied in --reconcile mode.")
             while True:
                 plan = pipeline.plan()
                 print(format_plan(plan))
@@ -53,11 +54,16 @@ def main(args):
                 if again not in ("y", "yes"):
                     break
         else:
-            network = Network(args.intent_file, args.venv)
             if args.static:
+                network = Network(args.intent_file, args.venv)
                 network.build_static(ipv4_underlay=args.underlay == "ipv4")
             else:
-                print("[!] Nothing is built; use --reconcile or --static.")
+
+                network = OpenFlowNetwork(args.intent_file, args.venv)
+                if not network.build_openflow():
+                    raise RuntimeError("Failed to build OpenFlowNetwork!")
+            if network.flood_guard is not None:
+                network.flood_guard.start()
 
         while input("Exit [y/n]? ").strip().lower() not in ("y", "yes"):
             pass
@@ -70,6 +76,8 @@ def main(args):
         return 1
     finally:
         if network is not None:
+            if network.flood_guard is not None:
+                network.flood_guard.stop()
             network.shutdown()
 
 

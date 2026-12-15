@@ -53,7 +53,7 @@ def partition_network(
 
     return reserved_net, remaining_subnets
 
-from config_verification import verify
+from config_verification import verify, verify_running_config
 
 class InvalidConfigError(Exception):
     pass
@@ -92,6 +92,7 @@ class Network:
             if validated_config is not None
             else read_config(intent_file, path_to_venv)
         )
+        self.path_to_venv = path_to_venv
         self.config.setdefault("docker_containers", [])
         self.client = docker.from_env()
         self.ipr_host = pyroute2.IPRoute()
@@ -99,6 +100,8 @@ class Network:
         # Keep the ACL object so shutdown can remove the OVS bridges it created.
         self.access_control = None
         self._static_build_started = False
+        # C6: set by a build when the intent turns flood protection on.
+        self.flood_guard = None
 
     @classmethod
     def from_validated_config(cls, config: dict):
@@ -235,16 +238,16 @@ class Network:
             ipr_dst.addr('add', index=new_name_dst, address=str(ipv6_net_address[2]), mask = 64, family=socket.AF_INET6)
             ipr_dst.link('set', index=new_name_dst["index"], state='up')
 
-            devices = config["teras:underlay"]["devices"]
-            for device in devices:
-                if device["name"] == src:
-                    device.setdefault("interfaces", [])
-                    interfaces = device["interfaces"]
-                    interfaces.append({"name": src_veth_name, "ipv4_address": f"{str(network_address[1])}/{prefixlen}", "ipv6_address": f"{str(ipv6_net_address[1])}/64"})
-                elif device["name"] == dst:
-                    device.setdefault("interfaces", [])
-                    interfaces = device["interfaces"]
-                    interfaces.append({"name": dst_veth_name, "ipv4_address": f"{str(network_address[2])}/{prefixlen}", "ipv6_address": f"{str(ipv6_net_address[2])}/64"})
+            for device_name, veth_name, ipv4_cidr, ipv6_cidr in (
+                (src, src_veth_name, f"{str(network_address[1])}/{prefixlen}", f"{str(ipv6_net_address[1])}/64"),
+                (dst, dst_veth_name, f"{str(network_address[2])}/{prefixlen}", f"{str(ipv6_net_address[2])}/64"),
+            ):
+                self._record_device_interface(
+                    device_name,
+                    veth_name,
+                    ipv4_address=ipv4_cidr,
+                    ipv6_address=ipv6_cidr,
+                )
             #print(network_address)
             print(f"[+] Set IP address on each host")
             next_veth_index += 1
@@ -285,6 +288,12 @@ class Network:
              
              device["dummy_address"] = f"{str(loopback_ip)}/32"
              device["dummy_ipv6_address"] = f"{str(loopback_ipv6)}/128"
+             self._record_device_interface(
+                 switch,
+                 ifname,
+                 ipv4_address=device["dummy_address"],
+                 ipv6_address=device["dummy_ipv6_address"],
+             )
 
              print(f"[+] Allocated {loopback_ip} and {loopback_ipv6} to dummy int of {switch}")
 
@@ -294,6 +303,7 @@ class Network:
         config, ipr_host, client = self.config, self.ipr_host, self.client
         
         tenant_hosts = {} # tenant_hosts["name"] = [PC1, PC2 ...]
+        tenant_vni = {}
         host_ips = {} # host_ips["PC1"] = x.x.x.x
         host_ipv6 = {}
         switch_list = [d["name"] for d in config["teras:underlay"]["devices"]]
@@ -302,6 +312,8 @@ class Network:
         next_veth_index = previous_veth_index
 
         for tenant in tenants:
+            if "vni" in tenant:
+                tenant_vni[tenant["name"]] = tenant["vni"]
             host_names = []
             for h in tenant["hosts"]:
                 host_ips[h["name"]] = h["ipv4_address"]
@@ -396,6 +408,49 @@ class Network:
             # Enable all interfaces
             ipr_switch.link('set', index=new_name_switch_veth, state='up')
             ipr_end_host.link('set', index=new_name_host_veth, state='up')
+
+            host_mac = new_name_host_veth.get_attr("IFLA_ADDRESS")
+            if not isinstance(host_mac, str) or not host_mac:
+                host_mac = None
+            else:
+                host_mac = host_mac.lower()
+
+            switch_mac = new_name_switch_veth.get_attr("IFLA_ADDRESS")
+            if not isinstance(switch_mac, str) or not switch_mac:
+                switch_mac = None
+            else:
+                switch_mac = switch_mac.lower()
+
+            vxlan_name = f"vxl_{tenant_host_belong_to}{switch_device}"
+            vni_value = tenant_vni.get(tenant_host_belong_to)
+
+            self._record_device_interface(switch_device, switch_veth_name, mac=switch_mac)
+            self._record_host_runtime_info(
+                host_device,
+                interface=host_veth_name,
+                mac=host_mac,
+                vxlan=vxlan_name,
+                vni=vni_value,
+            )
+
+            # C6: record which switch-side port each host ended up on
+            config.setdefault("teras:connections", {}).setdefault("h2s_detailed", [])
+            h2s_entry = {
+                "host": host_device,
+                "switch": switch_device,
+                "tenant": tenant_host_belong_to,
+                "switch_port": switch_veth_name,
+                "host_port": host_veth_name,
+                "ipv4_address": host_ips[host_device],
+                "ipv6_address": host_ipv6[host_device],
+                "vxlan": vxlan_name,
+            }
+            if vni_value is not None:
+                h2s_entry["vni"] = vni_value
+            if host_mac:
+                h2s_entry["mac"] = host_mac
+            config["teras:connections"]["h2s_detailed"].append(h2s_entry)
+
             next_veth_index += 1
             print(f"[+] Created link from {host_device} to bridge on {switch_device}")
         return next_veth_index
@@ -430,6 +485,7 @@ class Network:
                 br_int = ipr.link_lookup(ifname=f"br_{tenant}_{switch}")[0]
                 ipr.link("set", index= vxlan_int["index"], master=br_int)
                 ipr.link('set', index=vxlan_int["index"], state='up')
+                self._record_device_interface(switch, ifname)
                 print(f"[+] Created VXLAN tunnel {ifname}")
 
                 for peer_device in devices:
@@ -457,6 +513,15 @@ class Network:
             pid = client.containers.get(current_name).attrs["State"]["Pid"]
             ipr = pyroute2.IPRoute(netns=f"/proc/{pid}/ns/net")
             interfaces = device["interfaces"]
+            s2s_int_names = {
+                conn["src_int_name"]
+                for conn in detailed_connections
+                if conn["src"] == current_name
+            } | {
+                conn["dst_int_name"]
+                for conn in detailed_connections
+                if conn["dst"] == current_name
+            }
 
             for dst_device in devices_copy:
                 dst_ip = dst_device["dummy_address"]
@@ -494,8 +559,8 @@ class Network:
                 backup_interface = None
                 for interface in interfaces:
                     int_name = interface["name"]
-                    if int_name == src_int:
-                        continue # skip current int
+                    if int_name == src_int or int_name not in s2s_int_names:
+                        continue # skip current int or non-link interfaces
 
                     ifindex = ipr.link_lookup(ifname=int_name)[0] 
                     ipr.route("add", dst=dst_ip, oif=ifindex, priority=200)
@@ -505,11 +570,75 @@ class Network:
                     break
 
                 
-    def dump_running_config(self):
-        filename = "config/running_config.txt"
+    def _record_device_interface(
+        self,
+        device_name: str,
+        ifname: str,
+        *,
+        ipv4_address: str | None = None,
+        ipv6_address: str | None = None,
+        mac: str | None = None,
+    ) -> None:
+        """Record or update a read-only operational interface on a switch device."""
+        for device in self.config.get("teras:underlay", {}).get("devices", []):
+            if device["name"] != device_name:
+                continue
+            interfaces = device.setdefault("interfaces", [])
+            entry = next((item for item in interfaces if item["name"] == ifname), None)
+            if entry is None:
+                entry = {"name": ifname}
+                interfaces.append(entry)
+            if ipv4_address:
+                entry["ipv4_address"] = ipv4_address
+            if ipv6_address:
+                entry["ipv6_address"] = ipv6_address
+            if mac:
+                entry["mac"] = mac
+            return
+
+    def _record_host_runtime_info(
+        self,
+        host_name: str,
+        *,
+        interface: str | None = None,
+        mac: str | None = None,
+        vxlan: str | None = None,
+        vni: int | None = None,
+    ) -> None:
+        """Record read-only operational interface and VXLAN info on a tenant host."""
+        for tenant in self.config.get("teras:tenants", []):
+            for host in tenant.get("hosts", []):
+                if host["name"] != host_name:
+                    continue
+                if interface:
+                    host["interface"] = interface
+                if mac:
+                    host["mac"] = mac
+                if vxlan:
+                    host["vxlan"] = vxlan
+                if vni is not None:
+                    host["vni"] = vni
+                return
+
+    def export_running_config(self) -> dict:
+        """Return a clean YANG-conformant copy of config and read-only runtime state."""
+        payload = {}
+        for key in ("teras:underlay", "teras:tenants", "teras:connections", "teras:acls", "teras:flood-protection"):
+            if key in self.config and self.config[key] is not None:
+                payload[key] = deepcopy(self.config[key])
+        return payload
+
+    def dump_running_config(self, filename: str = "config/running_config.txt") -> dict:
+        payload = self.export_running_config()
+        venv_path = getattr(self, "path_to_venv", ".env")
+        if not verify_running_config(payload, venv_path):
+            raise InvalidConfigError(
+                "Running configuration does not match the YANG model."
+            )
         with open(filename, "w", encoding="utf-8") as file:
-            file.write(str(self.config))
+            yaml.safe_dump(payload, file, sort_keys=False)
         print(f"[+] Dump running config to {filename}")
+        return payload
                 
     async def _shutdown_single(self, host):
         name = host.name
@@ -596,6 +725,15 @@ class Network:
                 raise RuntimeError("Could not configure the switch links.")
             if self._configure_h2s_veth(host_to_switch, next_veth_index) is None:
                 raise RuntimeError("Could not configure the host links.")
+
+            # C6: enforce the acls list (needs h2s_detailed from the step above)
+            from acl_enforce import apply_acls
+            apply_acls(self.config, self.client)
+
+            # C6: block a host that floods the network
+            import flood_guard
+            self.flood_guard = flood_guard.install(self.config, self.client, "static")
+
             self._configure_vxlan(ipv4_underlay)
             self._append_routes_to_switch()
             self.dump_running_config()

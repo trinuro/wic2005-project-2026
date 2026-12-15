@@ -70,6 +70,14 @@ teras:connections:
     - src: S3
       dst: S2
 teras:acls:
-  - src: csnet-PC1
-    dst: csnet-PC3
-    action: block
+  - name: Block-PC1-PC2-SSH
+    src: csnet-PC1
+    dst: csnet-PC2
+    action: allow
+    protocol: tcp
+    src-port: any
+    dst-port: 22
+teras:flood-protection: # C6: block a host that sends too many new requests.
+  packets-per-second: 1000
+  burst: 100
+  block-seconds: 60
