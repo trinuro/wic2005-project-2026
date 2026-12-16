@@ -16,7 +16,7 @@
       },
       {
         "name": "teras",
-        "revision": "2026-12-13",
+        "revision": "2026-12-15",
         "namespace": "https://teras.local",
         "conformance-type": "implement"
       }

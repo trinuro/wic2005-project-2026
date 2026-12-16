@@ -5,6 +5,7 @@ import traceback
 import docker
 import pyroute2
 
+import flood_guard
 from network import Network
 from openflow import (
     ONOSController,
@@ -543,6 +544,9 @@ class OpenFlowNetwork(Network):
             self._configure_ovs_switches()
             next_idx = self._configure_of_s2s_veth(switch_to_switch)
             self._configure_of_h2s_veth(host_to_switch, next_idx)
+
+            # C6: nftables on each host's link blocks floods, not OpenFlow rules.
+            self.flood_guard = flood_guard.install(config, self.client, "openflow")
 
             self.controller.sync_flows(config, self.switch_to_dpid)
             self.dump_running_config()
