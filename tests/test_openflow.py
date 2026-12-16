@@ -5,7 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 from config_verification import read_config_tmp, verify
-from openflow import ONOSController, disable_tx_checksum_offload
+from openflow import (
+    ONOSController,
+    disable_tx_checksum_offload,
+    resolve_ovs_datapath_type,
+)
 from openflow_network import OpenFlowNetwork
 
 
@@ -296,11 +300,107 @@ class VethTxOffloadTests(unittest.TestCase):
             patch("openflow_network.read_interface_mac", return_value="aa:bb:cc:dd:ee:ff"),
             patch("openflow_network.disable_tx_checksum_offload") as offload_mock,
         ):
+            net.datapath_type = "netdev"
             net._configure_of_h2s_veth([["csnet-PC1", "S1"]], previous_veth_index=3)
 
         self.assertEqual(
             offload_mock.call_args_list,
             [call(101, "v3-S1"), call(202, "v3-csnet-PC1")],
+        )
+
+    def test_h2s_veth_skips_tx_offload_disable_when_using_kernel_datapath(self):
+        net = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        net.datapath_type = "system"
+        net.config = {
+            "teras:underlay": {"devices": [{"name": "S1", "type": "bridge"}]},
+            "teras:tenants": [
+                {
+                    "name": "csnet",
+                    "vni": 100,
+                    "hosts": [
+                        {
+                            "name": "csnet-PC1",
+                            "ipv4_address": "10.16.0.1/24",
+                            "ipv6_address": "fd00:2616::1/64",
+                        }
+                    ],
+                }
+            ],
+            "teras:connections": {},
+        }
+        sw_c = SimpleNamespace(attrs={"State": {"Pid": 101}})
+        host_c = SimpleNamespace(attrs={"State": {"Pid": 202}})
+        net.client = SimpleNamespace(
+            containers=SimpleNamespace(get=lambda name: sw_c if name == "S1" else host_c)
+        )
+        net.ipr_host = Mock()
+        net.ipr_host.link_lookup.side_effect = [[10], [11]]
+        ns_mock = Mock()
+        ns_mock.get_links.return_value = [{"index": 5}]
+
+        with (
+            patch("openflow_network.pyroute2.IPRoute", return_value=ns_mock),
+            patch("openflow_network.attach_port_to_ovs"),
+            patch("openflow_network.read_interface_mac", return_value="aa:bb:cc:dd:ee:ff"),
+            patch("openflow_network.disable_tx_checksum_offload") as offload_mock,
+        ):
+            net._configure_of_h2s_veth([["csnet-PC1", "S1"]], previous_veth_index=3)
+
+        offload_mock.assert_not_called()
+
+
+class DatapathSelectionTests(unittest.TestCase):
+    def test_auto_prefers_system_when_kernel_module_is_available(self):
+        with patch("openflow.ensure_ovs_kernel_datapath", return_value=True):
+            self.assertEqual(resolve_ovs_datapath_type("auto"), "system")
+
+    def test_auto_falls_back_to_netdev_when_kernel_module_is_missing(self):
+        with patch("openflow.ensure_ovs_kernel_datapath", return_value=False):
+            self.assertEqual(resolve_ovs_datapath_type("auto"), "netdev")
+
+    def test_explicit_system_raises_when_kernel_module_is_missing(self):
+        with patch("openflow.ensure_ovs_kernel_datapath", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "openvswitch"):
+                resolve_ovs_datapath_type("system")
+
+    def test_configure_ovs_switches_falls_back_to_netdev_if_system_bridge_fails(self):
+        of_net = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        of_net._requested_datapath_type = "auto"
+        of_net.switch_to_dpid = {}
+        of_net.config = {
+            "teras:underlay": {
+                "devices": [
+                    {"name": "S1", "type": "bridge", "mgmt_ipv4": "10.0.0.3/24", "mgmt_ipv6": "2001:2616::3/64"},
+                ]
+            },
+            "teras:connections": {},
+        }
+        of_net.controller = SimpleNamespace(
+            container_name="teras-onos",
+            controller_ip="10.0.0.2",
+            controller_ipv6="2001:2616::2",
+            mgmt_v4_net=SimpleNamespace(prefixlen=24),
+            mgmt_v6_net=SimpleNamespace(prefixlen=64),
+            openflow_port=6653,
+            rest_port=8181,
+            mgmt_network_name="teras-of-mgmt",
+        )
+        fake_container = SimpleNamespace(attrs={"State": {"Pid": 0}}, exec_run=Mock())
+        of_net.client = SimpleNamespace(containers=SimpleNamespace(get=lambda name: fake_container))
+
+        with (
+            patch("openflow_network.resolve_ovs_datapath_type", return_value="system"),
+            patch(
+                "openflow_network.configure_ovs_bridge",
+                side_effect=[RuntimeError("no genetlink"), None],
+            ) as cfg_mock,
+        ):
+            of_net._configure_ovs_switches()
+
+        self.assertEqual(of_net.datapath_type, "netdev")
+        self.assertEqual(
+            [c.kwargs["datapath_type"] for c in cfg_mock.call_args_list],
+            ["system", "netdev"],
         )
 
 

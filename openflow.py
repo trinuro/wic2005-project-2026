@@ -795,14 +795,59 @@ class ONOSController:
 # ----------------------------------------------------------------------
 # OVS Switch Helpers (used by OpenFlowNetwork)
 # ----------------------------------------------------------------------
+def ensure_ovs_kernel_datapath() -> bool:
+    """Return True if the Linux openvswitch kernel module is loaded (loading it via modprobe if needed)."""
+    if os.path.exists("/sys/module/openvswitch"):
+        return True
+    modprobe_bin = shutil.which("modprobe") or next(
+        (p for p in ("/sbin/modprobe", "/usr/sbin/modprobe") if os.path.exists(p)),
+        None,
+    )
+    if modprobe_bin:
+        subprocess.run([modprobe_bin, "openvswitch"], capture_output=True, text=True)
+    return os.path.exists("/sys/module/openvswitch")
+
+
+def resolve_ovs_datapath_type(requested: str = "auto") -> str:
+    """
+    Resolve the OVS bridge datapath_type ('system' or 'netdev').
+
+    When 'auto' is requested, prefer the Linux kernel datapath ('system') when
+    openvswitch.ko is available and fall back to userspace ('netdev') otherwise.
+    """
+    if requested == "netdev":
+        return "netdev"
+    if requested == "system":
+        if not ensure_ovs_kernel_datapath():
+            raise RuntimeError(
+                "OVS kernel datapath ('system') requested, but the 'openvswitch' "
+                "kernel module is unavailable."
+            )
+        return "system"
+    if requested != "auto":
+        raise ValueError(
+            f"Unsupported OVS datapath_type {requested!r}; expected 'auto', 'system', or 'netdev'."
+        )
+    if ensure_ovs_kernel_datapath():
+        return "system"
+    print("[!] OVS kernel module unavailable; falling back to datapath_type=netdev")
+    return "netdev"
+
+
 def configure_ovs_bridge(
     container,
     dpid: str,
     controller_ip: str,
     openflow_port: int = 6653,
     bridge_name: str = "br0",
+    datapath_type: str = "system",
 ) -> None:
     """Create and connect an OpenFlow 1.3 OVS bridge inside an Alpine switch container."""
+    if datapath_type not in ("system", "netdev"):
+        raise ValueError(
+            f"Unsupported datapath_type {datapath_type!r}; expected 'system' or 'netdev'."
+        )
+
     # Wait briefly until ovsdb-server inside the container is ready.
     deadline = time.time() + 15
     while time.time() < deadline:
@@ -814,7 +859,7 @@ def configure_ovs_bridge(
         raise RuntimeError(f"OVS daemon did not start inside switch {container.name!r}")
 
     commands = [
-        f"ovs-vsctl --may-exist add-br {bridge_name} -- set bridge {bridge_name} datapath_type=netdev",
+        f"ovs-vsctl --may-exist add-br {bridge_name} -- set bridge {bridge_name} datapath_type={datapath_type}",
         f"ovs-vsctl set bridge {bridge_name} other_config:datapath-id={dpid}",
         f"ovs-vsctl set bridge {bridge_name} protocols=OpenFlow13",
         f"ovs-vsctl set-controller {bridge_name} tcp:{controller_ip}:{openflow_port}",

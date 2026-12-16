@@ -14,6 +14,7 @@ from openflow import (
     disable_tx_checksum_offload,
     ensure_switch_image,
     read_interface_mac,
+    resolve_ovs_datapath_type,
     switch_device_id,
     switch_dpid,
 )
@@ -34,6 +35,7 @@ class OpenFlowNetwork(Network):
         *,
         validated_config: dict | None = None,
         switch_image: str = "teras-ovs-switch:latest",
+        datapath_type: str = "auto",
     ):
         super().__init__(
             intent_file=intent_file,
@@ -41,6 +43,8 @@ class OpenFlowNetwork(Network):
             validated_config=validated_config,
         )
         self.switch_image = switch_image
+        self._requested_datapath_type = datapath_type
+        self.datapath_type: str | None = None
         '''self.controller = ONOSController(self.client)
         self.switch_to_dpid: dict[str, str] = {}
         self._openflow_build_started = False'''
@@ -253,18 +257,42 @@ class OpenFlowNetwork(Network):
         )
         s2c.clear()
 
+        requested_dp = getattr(self, "_requested_datapath_type", "auto")
+        datapath_type = resolve_ovs_datapath_type(requested_dp)
+        self.datapath_type = datapath_type
+
         for idx, device in enumerate(devices, start=1):
             sw_name = device["name"]
             dpid = switch_dpid(idx)
             device_id = switch_device_id(idx)
             container = self.client.containers.get(sw_name)
 
-            configure_ovs_bridge(
-                container,
-                dpid=dpid,
-                controller_ip=self.controller.controller_ip,
-                openflow_port=self.controller.openflow_port,
-            )
+            try:
+                configure_ovs_bridge(
+                    container,
+                    dpid=dpid,
+                    controller_ip=self.controller.controller_ip,
+                    openflow_port=self.controller.openflow_port,
+                    datapath_type=datapath_type,
+                )
+            except RuntimeError:
+                if requested_dp == "auto" and datapath_type == "system" and idx == 1:
+                    print(
+                        f"[!] OVS kernel datapath failed on {sw_name}; "
+                        "falling back to datapath_type=netdev"
+                    )
+                    container.exec_run("ovs-vsctl --if-exists del-br br0")
+                    datapath_type = "netdev"
+                    self.datapath_type = datapath_type
+                    configure_ovs_bridge(
+                        container,
+                        dpid=dpid,
+                        controller_ip=self.controller.controller_ip,
+                        openflow_port=self.controller.openflow_port,
+                        datapath_type=datapath_type,
+                    )
+                else:
+                    raise
             self.switch_to_dpid[sw_name] = device_id
             device["dpid"] = device_id
 
@@ -290,7 +318,7 @@ class OpenFlowNetwork(Network):
                 s2c_entry["src_ipv6"] = device["mgmt_ipv6"]
             s2c.append(s2c_entry)
 
-            print(f"[+] Configured OVS br0 on {sw_name} (DPID {device_id})")
+            print(f"[+] Configured OVS br0 on {sw_name} (DPID {device_id}, datapath={datapath_type})")
 
     def _configure_of_s2s_veth(
         self, connections: list[list[str]], previous_veth_index: int = 0
@@ -340,7 +368,8 @@ class OpenFlowNetwork(Network):
                     ipr_sw.link("set", index=link["index"], state="up")
                 finally:
                     ipr_sw.close()
-                disable_tx_checksum_offload(pid, ifname)
+                if getattr(self, "datapath_type", "netdev") == "netdev":
+                    disable_tx_checksum_offload(pid, ifname)
                 attach_port_to_ovs(container, ifname)
 
             for dev_name, dev_pid, ifname in (
@@ -422,7 +451,8 @@ class OpenFlowNetwork(Network):
             finally:
                 ipr_switch.close()
 
-            disable_tx_checksum_offload(switch_pid, switch_veth_name)
+            if getattr(self, "datapath_type", "netdev") == "netdev":
+                disable_tx_checksum_offload(switch_pid, switch_veth_name)
             attach_port_to_ovs(switch_container, switch_veth_name)
 
             ipr_host_ns = pyroute2.IPRoute(netns=f"/proc/{host_pid}/ns/net")
@@ -444,7 +474,8 @@ class OpenFlowNetwork(Network):
             finally:
                 ipr_host_ns.close()
 
-            disable_tx_checksum_offload(host_pid, host_veth_name)
+            if getattr(self, "datapath_type", "netdev") == "netdev":
+                disable_tx_checksum_offload(host_pid, host_veth_name)
 
             host_mac = read_interface_mac(host_pid, host_veth_name)
             switch_mac = self._safe_interface_mac(switch_pid, switch_veth_name)
@@ -555,9 +586,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run Teras OpenFlow-managed network")
     parser.add_argument("-f", "--intent-file", default="config/intent.yaml")
     parser.add_argument("-v", "--venv", default=".env")
+    parser.add_argument(
+        "--datapath",
+        choices=["auto", "system", "netdev"],
+        default="auto",
+        help="OVS bridge datapath_type (default: auto -> system if kernel module is available, else netdev)",
+    )
     args = parser.parse_args()
 
-    network = OpenFlowNetwork(intent_file=args.intent_file, path_to_venv=args.venv)
+    network = OpenFlowNetwork(
+        intent_file=args.intent_file,
+        path_to_venv=args.venv,
+        datapath_type=args.datapath,
+    )
     try:
         if not network.build_openflow():
             raise RuntimeError("Failed to build OpenFlow network.")
