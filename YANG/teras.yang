@@ -359,6 +359,9 @@ module teras {
 		key name;
 		unique "src dst action protocol src-port dst-port";
 		ordered-by user;
+		must "(src-port = 'any' and dst-port = 'any') or (protocol = 'tcp' or protocol = 'udp')" {
+			error-message "Setting src-port or dst-port to a port number requires protocol to be 'tcp' or 'udp'.";
+		}
 		leaf name {
 			type string;
 			description "Name of ACL";
