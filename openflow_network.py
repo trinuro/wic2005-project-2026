@@ -11,6 +11,7 @@ from openflow import (
     attach_port_to_ovs,
     configure_ovs_bridge,
     detach_port_from_ovs,
+    disable_tx_checksum_offload,
     ensure_switch_image,
     read_interface_mac,
     switch_device_id,
@@ -339,6 +340,7 @@ class OpenFlowNetwork(Network):
                     ipr_sw.link("set", index=link["index"], state="up")
                 finally:
                     ipr_sw.close()
+                disable_tx_checksum_offload(pid, ifname)
                 attach_port_to_ovs(container, ifname)
 
             for dev_name, dev_pid, ifname in (
@@ -420,6 +422,7 @@ class OpenFlowNetwork(Network):
             finally:
                 ipr_switch.close()
 
+            disable_tx_checksum_offload(switch_pid, switch_veth_name)
             attach_port_to_ovs(switch_container, switch_veth_name)
 
             ipr_host_ns = pyroute2.IPRoute(netns=f"/proc/{host_pid}/ns/net")
@@ -440,6 +443,8 @@ class OpenFlowNetwork(Network):
                 ipr_host_ns.link("set", index=h_link["index"], state="up")
             finally:
                 ipr_host_ns.close()
+
+            disable_tx_checksum_offload(host_pid, host_veth_name)
 
             host_mac = read_interface_mac(host_pid, host_veth_name)
             switch_mac = self._safe_interface_mac(switch_pid, switch_veth_name)

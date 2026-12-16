@@ -1,7 +1,10 @@
 import base64
 import io
 import json
+import os
+import shutil
 import socket
+import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -609,9 +612,9 @@ class ONOSController:
 
         # ------------------------------------------------------------------
         # 3. ACL enforcement (`teras:acls`)
-        #    Priority 40000 (overrides unicast and NDP rules)
+        #    Priority >= 45000 (overrides unicast and NDP rules; ordered-by user)
         # ------------------------------------------------------------------
-        for acl in acls:
+        for idx, acl in enumerate(acls):
             src_name = acl["src"]
             dst_name = acl["dst"]
             action = acl["action"].lower()
@@ -620,18 +623,45 @@ class ONOSController:
 
             src_h = hosts_by_name[src_name]
             dst_h = hosts_by_name[dst_name]
+            if src_h["tenant"] != dst_h["tenant"]:
+                continue
+
+            priority = 45000 + (len(acls) - 1 - idx)
+            base_criteria = [
+                {"type": "IN_PORT", "port": src_h["of_port"]},
+                {"type": "ETH_SRC", "mac": src_h["mac"]},
+                {"type": "ETH_DST", "mac": dst_h["mac"]},
+            ]
 
             if action in ("block", "deny", "drop"):
+                instructions: list[dict[str, Any]] = []
+            elif action == "allow":
+                sw_path = self._shortest_switch_path(
+                    src_h["switch"],
+                    dst_h["switch"],
+                    switch_to_dpid,
+                    dpid_to_switch,
+                    adj,
+                    path_cache,
+                )
+                out_port = (
+                    dst_h["of_port"]
+                    if len(sw_path) == 1
+                    else link_ports[(src_h["switch"], sw_path[1])]
+                )
+                instructions = [{"type": "OUTPUT", "port": out_port}]
+            else:
+                raise ValueError(
+                    f"ACL {acl.get('name', '<unnamed>')!r}: unsupported action {acl['action']!r}."
+                )
+
+            for l4_suffix in self._acl_l4_criteria(acl):
                 flows.append(
                     self._flow_rule(
                         device_id=switch_to_dpid[src_h["switch"]],
-                        priority=45000,
-                        criteria=[
-                            {"type": "IN_PORT", "port": src_h["of_port"]},
-                            {"type": "ETH_SRC", "mac": src_h["mac"]},
-                            {"type": "ETH_DST", "mac": dst_h["mac"]},
-                        ],
-                        instructions=[],  # Empty instruction list = DROP in OpenFlow 1.3
+                        priority=priority,
+                        criteria=base_criteria + l4_suffix,
+                        instructions=instructions,
                     )
                 )
 
@@ -639,6 +669,47 @@ class ONOSController:
         self.push_flows(flows)
         print(f"[+] Installed {len(flows)} OpenFlow rules via ONOS")
         return len(flows)
+
+    @staticmethod
+    def _acl_l4_criteria(acl: dict[str, Any]) -> list[list[dict[str, Any]]]:
+        """Return OpenFlow 1.3 L3/L4 criterion suffixes for an ACL entry."""
+        proto = str(acl.get("protocol", "any")).lower()
+        raw_sport = acl.get("src-port", "any")
+        raw_dport = acl.get("dst-port", "any")
+        src_port = None if raw_sport in (None, "any") else int(raw_sport)
+        dst_port = None if raw_dport in (None, "any") else int(raw_dport)
+
+        if proto == "any":
+            if src_port is not None or dst_port is not None:
+                raise ValueError(
+                    f"ACL {acl.get('name', '<unnamed>')!r}: src-port/dst-port requires "
+                    f"protocol 'tcp' or 'udp', got {proto!r}."
+                )
+            return [[]]
+
+        if proto == "tcp":
+            ip_proto = 6
+            sport_type, dport_type, port_key = "TCP_SRC", "TCP_DST", "tcpPort"
+        elif proto == "udp":
+            ip_proto = 17
+            sport_type, dport_type, port_key = "UDP_SRC", "UDP_DST", "udpPort"
+        else:
+            raise ValueError(
+                f"ACL {acl.get('name', '<unnamed>')!r}: unsupported protocol {proto!r}."
+            )
+
+        suffixes: list[list[dict[str, Any]]] = []
+        for eth_type in ("0x0800", "0x86dd"):
+            crit: list[dict[str, Any]] = [
+                {"type": "ETH_TYPE", "ethType": eth_type},
+                {"type": "IP_PROTO", "protocol": ip_proto},
+            ]
+            if src_port is not None:
+                crit.append({"type": sport_type, port_key: src_port})
+            if dst_port is not None:
+                crit.append({"type": dport_type, port_key: dst_port})
+            suffixes.append(crit)
+        return suffixes
 
     @staticmethod
     def _flow_rule(
@@ -779,3 +850,40 @@ def read_interface_mac(pid: int, ifname: str) -> str:
         return link.get_attr("IFLA_ADDRESS").lower()
     finally:
         ipr.close()
+
+
+def disable_tx_checksum_offload(pid: int, ifname: str) -> None:
+    """
+    Disable TX checksum offloading on a veth interface inside a container netns.
+
+    OVS bridges using datapath_type=netdev forward frames in userspace via
+    AF_PACKET sockets, stripping Linux CHECKSUM_PARTIAL metadata. Without
+    disabling TX checksum offload, TCP/UDP packets arrive with partial checksums
+    and are dropped by the peer kernel stack.
+    """
+    ethtool_bin = shutil.which("ethtool") or next(
+        (p for p in ("/usr/sbin/ethtool", "/sbin/ethtool") if os.path.exists(p)),
+        None,
+    )
+    if not ethtool_bin:
+        raise RuntimeError(
+            "ethtool is required on the host to disable veth TX checksum offloading."
+        )
+
+    res = subprocess.run(
+        ["nsenter", f"--net=/proc/{pid}/ns/net", ethtool_bin, "-K", ifname, "tx", "off"],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).strip()
+        check = subprocess.run(
+            ["nsenter", f"--net=/proc/{pid}/ns/net", ethtool_bin, "-k", ifname],
+            capture_output=True,
+            text=True,
+        )
+        if check.returncode == 0 and "tx-checksumming: off" in check.stdout:
+            return
+        raise RuntimeError(
+            f"Failed disabling TX checksum offload on {ifname} (pid {pid}): {detail}"
+        )
