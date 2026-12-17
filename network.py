@@ -100,6 +100,8 @@ class Network:
         # Keep the ACL object so shutdown can remove the OVS bridges it created.
         self.access_control = None
         self._static_build_started = False
+        # C6: set by a build when the intent turns flood protection on.
+        self.flood_guard = None
 
     @classmethod
     def from_validated_config(cls, config: dict):
@@ -621,7 +623,7 @@ class Network:
     def export_running_config(self) -> dict:
         """Return a clean YANG-conformant copy of config and read-only runtime state."""
         payload = {}
-        for key in ("teras:underlay", "teras:tenants", "teras:connections", "teras:acls"):
+        for key in ("teras:underlay", "teras:tenants", "teras:connections", "teras:acls", "teras:flood-protection"):
             if key in self.config and self.config[key] is not None:
                 payload[key] = deepcopy(self.config[key])
         return payload
@@ -727,6 +729,10 @@ class Network:
             # C6: enforce the acls list (needs h2s_detailed from the step above)
             from acl_enforce import apply_acls
             apply_acls(self.config, self.client)
+
+            # C6: block a host that floods the network
+            import flood_guard
+            self.flood_guard = flood_guard.install(self.config, self.client, "static")
 
             self._configure_vxlan(ipv4_underlay)
             self._append_routes_to_switch()

@@ -3,6 +3,9 @@ module teras {
 	namespace "https://teras.local";
 	prefix "teras";
 
+	revision 2026-12-15{
+		description "Add flood-protection limits (C6)";
+	}
 	revision 2026-12-13{
 		description "Disallow controller configuration in intent; add read-only operational state";
 	}
@@ -356,6 +359,9 @@ module teras {
 		key name;
 		unique "src dst action protocol src-port dst-port";
 		ordered-by user;
+		must "(src-port = 'any' and dst-port = 'any') or (protocol = 'tcp' or protocol = 'udp')" {
+			error-message "Setting src-port or dst-port to a port number requires protocol to be 'tcp' or 'udp'.";
+		}
 		leaf name {
 			type string;
 			description "Name of ACL";
@@ -417,6 +423,30 @@ module teras {
 			}
 			default "any";
 			description "Destination transport port to match, or 'any'. Requires protocol tcp or udp if a number is given.";
+		}
+	}
+	container flood-protection {
+		description "Temporarily block a host that sends too many new requests (ping, TCP SYN, UDP). Always on: leave it out to use the defaults, or set the limits below.";
+		leaf packets-per-second {
+			type uint32 {
+				range "1..1000000";
+			}
+			default "1000";
+			description "New requests per second a host may keep sending";
+		}
+		leaf burst {
+			type uint32 {
+				range "1..1000000";
+			}
+			default "100";
+			description "Extra requests allowed in a short spike. nftables does not accept 0.";
+		}
+		leaf block-seconds {
+			type uint32 {
+				range "5..3600";
+			}
+			default "60";
+			description "How long a flooding host stays blocked";
 		}
 	}
 }

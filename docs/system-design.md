@@ -120,6 +120,7 @@ flowchart LR
 | [`openflow_network.py`](../openflow_network.py) | `OpenFlowNetwork` subclass: builds Alpine+OVS switches and hosts wired to an ONOS controller container. |
 | [`openflow.py`](../openflow.py) | `ONOSController` lifecycle, dual-stack management subnet carving, LLDP topology wait, spanning-tree/shortest-path/ACL OpenFlow 1.3 flow compilation, and OVS helpers. |
 | [`acl_enforce.py`](../acl_enforce.py) | C6 static-mode ACL enforcement using `nftables` (`table bridge acl_enforce`) anchored to each source host's switch port (`iifname`). |
+| [`flood_guard.py`](../flood_guard.py) | C6 flood protection using `nftables` (`table bridge ddos_guard` in static switches, `table netdev ddos_guard` in OpenFlow hosts), plus block/unblock alerts. |
 | [`monitoring.py`](../monitoring.py) | C5 VXLAN port monitor (`VXLANMonitor`, `monitor_network`) that samples tunnel state/counters and auto-repairs down VXLAN ports up to 2 attempts. |
 | [`access_control.py`](../access_control.py) | C3 ACL backend comparison helpers (`tc flower` vs host OVS OpenFlow bridges) used by `Network.build_static(..., acl_mode=...)` and `measure_acl.py`. |
 | [`config_verification.py`](../config_verification.py) | Pre-build intent validation (`verify`, `yang_verification`) against `YANG/teras-library.json` using Yangson. |

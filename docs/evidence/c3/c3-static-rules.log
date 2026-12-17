@@ -1,0 +1,35 @@
+# S1/v3-S1 ingress (tc -s)
+filter protocol ip pref 1 flower chain 0 
+filter protocol ip pref 1 flower chain 0 handle 0x1 
+  eth_type ipv4
+  dst_ip 10.16.0.3
+  skip_hw
+  not_in_hw
+	action order 1: gact action drop
+	 random type none pass val 0
+	 index 1 ref 1 bind 1 installed 35 sec used 18 sec firstused 22 sec
+	Action statistics:
+	Sent 420 bytes 5 pkt (dropped 5, overlimits 0 requeues 0) 
+	backlog 0b 0p requeues 0
+
+filter protocol ipv6 pref 2 flower chain 0 
+filter protocol ipv6 pref 2 flower chain 0 handle 0x1 
+  eth_type ipv6
+  dst_ip fd00:2616::3
+  skip_hw
+  not_in_hw
+	action order 1: gact action drop
+	 random type none pass val 0
+	 index 2 ref 1 bind 1 installed 35 sec used 1 sec firstused 5 sec
+	Action statistics:
+	Sent 520 bytes 5 pkt (dropped 5, overlimits 0 requeues 0) 
+	backlog 0b 0p requeues 0
+
+# S1 nftables
+table bridge acl_enforce {
+	chain forward {
+		type filter hook forward priority 0; policy accept;
+		iifname "v3-S1" ip daddr 10.16.0.3 drop
+		iifname "v3-S1" ip6 daddr fd00:2616::3 drop
+	}
+}

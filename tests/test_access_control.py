@@ -1,11 +1,13 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 from pyroute2.netlink.rtnl.ifinfmsg import ifinfmsg
 
 from access_control import AccessControl, blocked_destinations
-from measure_acl import collect_acl_measurements
+from measure_acl import collect_acl_measurements, main
 from network import Network
 
 
@@ -176,3 +178,117 @@ def reply(count):
         f"{count} packets transmitted, {count} packets received\n"
         "round-trip min/avg/max = 0.200/0.300/0.400 ms\n"
     ).encode()
+
+
+class ExperimentTests(unittest.TestCase):
+    def setUp(self):
+        import yaml
+
+        self.args = ["--acl", "openflow", "pc1", "pc2", "pc3"]
+        self.builder = self.enterContext(patch("openflow_network.OpenFlowNetwork"))
+        self.measure = self.enterContext(patch("measure_acl.measure_acl", return_value=True))
+        self.client = self.enterContext(patch("docker.from_env")).return_value
+        self.config = intent()
+        self.config["teras:underlay"] = {
+            "controller": {"name": "teras-onos"},
+            "devices": [{"name": "S2", "dpid": "of:0000000000000002"}],
+        }
+        self.config["teras:connections"] = {"h2s_detailed": [{"host": "pc1", "switch": "S2"}]}
+        snapshot = self.enterContext(patch("monitoring.Path")).return_value
+        self.exists = snapshot.exists
+        self.exists.return_value = True
+        snapshot.read_text.return_value = yaml.safe_dump(self.config)
+        self.verify = self.enterContext(patch("config_verification.verify_running_config", return_value=True))
+        self.containers = {}
+        for name in ("S2", "pc1", "pc2", "pc3", "grab1", "grab3", "teras-onos"):
+            role = {"S2": "switch", "teras-onos": "controller"}.get(name, "host")
+            self.containers[name] = SimpleNamespace(
+                name=name, status="running", exec_run=Mock(),
+                labels={"teras.managed": "true", "teras.mode": "openflow", "teras.role": role},
+            )
+        self.client.containers.get.side_effect = self.containers.__getitem__
+
+    def tearDown(self):
+        self.builder.assert_not_called()
+
+    def test_openflow_dumps_source_flows_without_stopping_main(self):
+        switch = self.containers["S2"]
+        switch.exec_run.return_value = (0, b"priority=45000 actions=drop\n")
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "rules.log"
+            path.write_text("old rules")
+            self.assertEqual(main(self.args + ["--rules-log", str(path)]), 0)
+            self.assertEqual(path.read_text(), "priority=45000 actions=drop\n")
+        self.assertEqual(switch.exec_run.call_args.args[0][-2:], ["dump-flows", "br0"])
+        self.client.close.assert_called_once_with()
+
+    def test_missing_main_does_not_build_another_topology(self):
+        self.exists.return_value = False
+        self.assertEqual(main(self.args), 1)
+        self.measure.assert_not_called()
+        self.client.containers.get.assert_not_called()
+
+    def test_rejects_non_openflow_containers(self):
+        self.containers["S2"].labels["teras.mode"] = "static"
+        self.assertEqual(main(self.args), 1)
+        self.measure.assert_not_called()
+
+    @patch("network.Network")
+    def test_static_keeps_the_original_backend(self, builder):
+        self.assertEqual(main(["--acl", "static", "pc1", "pc2", "pc3"]), 0)
+        builder.return_value.build_static.assert_called_once_with(ipv4_underlay=True, acl_mode="static")
+        builder.return_value.shutdown.assert_called_once_with()
+
+    def static_network(self):
+        network = self.enterContext(patch("network.Network")).return_value
+        switch = self.containers["S2"]
+        switch.reload = Mock()
+        switch.attrs = {"State": {"Pid": 321}}
+        network.config = self.config
+        self.config["docker_containers"] = list(self.containers.values())
+        self.config["teras:connections"]["h2s_detailed"][0]["switch_port"] = "v7-S2"
+        return network
+
+    @patch("measure_acl.run_command")
+    def test_static_overwrites_rules_after_probes_before_cleanup(self, run):
+        network = self.static_network()
+        def read_rules(*args):
+            self.measure.assert_called_once_with(network, "pc1", "pc2", "pc3")
+            network.shutdown.assert_not_called()
+            return "flower action drop (dropped 5)" if "tc" in args else "table bridge acl_enforce {}"
+
+        run.side_effect = read_rules
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "rules.log"
+            path.write_text("old rules")
+            self.assertEqual(main(["--acl", "static", "--rules-log", str(path), "pc1", "pc2", "pc3"]), 0)
+            self.assertIn("dropped 5", path.read_text())
+            self.assertIn("table bridge acl_enforce", path.read_text())
+            self.assertNotIn("old rules", path.read_text())
+        ns = ("nsenter", "--target", "321", "--net")
+        self.assertEqual(run.call_args_list, [
+            call(*ns, "tc", "-s", "filter", "show", "dev", "v7-S2", "ingress"),
+            call(*ns, "nft", "list", "table", "bridge", "acl_enforce"),
+        ])
+        network.shutdown.assert_called_once_with()
+
+    @patch("measure_acl.run_command", return_value="")
+    def test_static_missing_filters_fails_and_cleans_up(self, run):
+        network = self.static_network()
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "rules.log"
+            self.assertEqual(main(["--acl", "static", "--rules-log", str(path), "pc1", "pc2", "pc3"]), 1)
+            self.assertFalse(path.exists())
+        network.shutdown.assert_called_once_with()
+
+    def test_openflow_uses_running_config_and_live_containers(self):
+        self.assertEqual(main(self.args + ["--venv", "my-env"]), 0)
+        self.verify.assert_called_once_with(self.config, "my-env")
+        joined = self.measure.call_args.args[0].config
+        self.assertEqual([c.name for c in joined["docker_containers"]],
+                         ["S2", "pc1", "pc2", "pc3", "grab1", "grab3"])
+
+    def test_interrupted_probes_close_client_only(self):
+        self.measure.side_effect = KeyboardInterrupt
+        self.assertEqual(main(self.args), 130)
+        self.client.close.assert_called_once_with()

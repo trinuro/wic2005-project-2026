@@ -117,6 +117,22 @@ docker exec -it csnet-PC1 ping -c 2 10.16.0.3
 
 ---
 
+## Testing Flood Protection
+
+Flood protection is on by default (see `teras:flood-protection` in [intent-config.md](intent-config.md)). It works in OpenFlow and `--static` mode. `hping3` must be installed on the Linux host. Only run it against your own emulated network.
+
+```bash
+PID=$(sudo docker inspect -f '{{.State.Pid}}' csnet-PC1)
+sudo nsenter -t "$PID" -n timeout 3 hping3 --icmp --flood 10.16.0.2
+
+sudo docker exec csnet-PC1 ping -c 2 10.16.0.2   # blocked for 60 seconds
+sudo docker exec grab-PC1 ping -c 2 10.16.0.2    # same IP, other tenant: still works
+```
+
+The `main.py` terminal prints `[C6] ... BLOCKED`, then `[C6] ... UNBLOCKED` when the block ends.
+
+---
+
 ## Related Standalone Utility: C5 VXLAN Monitor
 
 [`monitoring.py`](../monitoring.py) provides an optional standalone CLI that builds a static network and continuously samples VXLAN port flags/counters, automatically bringing down interfaces back up up to 2 times (`MAX_ATTEMPTS = 2`):

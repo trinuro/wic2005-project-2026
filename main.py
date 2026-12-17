@@ -27,6 +27,7 @@ def main(args):
                 ipv4_underlay=args.underlay == "ipv4",
             )
             network = pipeline.network
+            print("[!] C6 flood protection is not applied in --reconcile mode.")
             while True:
                 plan = pipeline.plan()
                 print(format_plan(plan))
@@ -63,6 +64,8 @@ def main(args):
                 network = OpenFlowNetwork(args.intent_file, args.venv)
                 if not network.build_openflow():
                     raise RuntimeError("Failed to build OpenFlowNetwork!")
+            if network.flood_guard is not None:
+                network.flood_guard.start()
 
         while input("Exit [y/n]? ").strip().lower() not in ("y", "yes"):
             pass
@@ -75,6 +78,8 @@ def main(args):
         return 1
     finally:
         if network is not None:
+            if network.flood_guard is not None:
+                network.flood_guard.stop()
             network.shutdown()
 
 
