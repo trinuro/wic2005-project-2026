@@ -1,0 +1,812 @@
+{
+  "uid": "teras-network",
+  "title": "Teras • Network overview",
+  "schemaVersion": 39,
+  "tags": [
+    "teras"
+  ],
+  "timezone": "browser",
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "type": "query",
+        "name": "switch",
+        "label": "Switch",
+        "datasource": {
+          "type": "loki",
+          "uid": "teras-loki"
+        },
+        "query": {
+          "type": 1,
+          "label": "switch",
+          "stream": "{job=\"teras\",kind=\"switch\"}",
+          "refId": "LokiVariableQueryEditor-VariableQuery"
+        },
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "refresh": 1,
+        "sort": 1,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "query",
+        "name": "iface",
+        "label": "Port",
+        "datasource": {
+          "type": "loki",
+          "uid": "teras-loki"
+        },
+        "query": {
+          "type": 1,
+          "label": "iface",
+          "stream": "{job=\"teras\",kind=\"port\",switch=~\"$switch\"}",
+          "refId": "LokiVariableQueryEditor-VariableQuery"
+        },
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "refresh": 1,
+        "sort": 1,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Switches online · all",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "last_over_time({job=\"teras\",kind=\"summary\"} | json online=\"online\" | unwrap online | __error__=\"\" [45s]) by (job)",
+          "legendFormat": "",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "description": "All managed switches and ports. Values expire after 45 seconds without a sample."
+    },
+    {
+      "id": 2,
+      "title": "Ports up · all",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 5,
+        "y": 0,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "last_over_time({job=\"teras\",kind=\"summary\"} | json active=\"active\" | unwrap active | __error__=\"\" [45s]) by (job)",
+          "legendFormat": "",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "description": "All managed switches and ports. Values expire after 45 seconds without a sample."
+    },
+    {
+      "id": 3,
+      "title": "Ports down · all",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 0,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "last_over_time({job=\"teras\",kind=\"summary\"} | json failed=\"failed\" | unwrap failed | __error__=\"\" [45s]) by (job)",
+          "legendFormat": "",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "description": "All managed switches and ports. Values expire after 45 seconds without a sample."
+    },
+    {
+      "id": 4,
+      "title": "Ports unknown · all",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 0,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "last_over_time({job=\"teras\",kind=\"summary\"} | json unknown=\"unknown\" | unwrap unknown | __error__=\"\" [45s]) by (job)",
+          "legendFormat": "",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "description": "All managed switches and ports. Values expire after 45 seconds without a sample."
+    },
+    {
+      "id": 5,
+      "title": "C5 restored",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "sum(count_over_time({job=\"teras\",kind=\"repair\",switch=~\"$switch\",iface=~\"$iface\"} | json result=\"result\" | result=\"restored\" [$__range])) or vector(0)",
+          "legendFormat": "",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "light-blue"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "description": "Confirmed recoveries in the selected time range. Automatic repair is off by default."
+    },
+    {
+      "id": 6,
+      "title": "Switch reachability",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "last_over_time({job=\"teras\",kind=\"switch\",switch=~\"$switch\"} | json value=\"value\" | unwrap value | __error__=\"\" [45s]) by (switch)",
+          "legendFormat": "{{switch}}",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "decimals": 0,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "ONLINE",
+                  "color": "green",
+                  "index": 0
+                },
+                "0": {
+                  "text": "OFFLINE",
+                  "color": "red",
+                  "index": 1
+                },
+                "-1": {
+                  "text": "UNREACHABLE",
+                  "color": "orange",
+                  "index": 2
+                },
+                "-2": {
+                  "text": "UNKNOWN",
+                  "color": "gray",
+                  "index": 3
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "Port status",
+      "type": "state-timeline",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "last_over_time({job=\"teras\",kind=\"port\",switch=~\"$switch\",iface=~\"$iface\"} | json value=\"value\" | unwrap value | __error__=\"\" [45s]) by (switch, iface)",
+          "legendFormat": "{{switch}} / {{iface}}",
+          "editorMode": "code",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "mergeValues": true,
+        "showValue": "auto",
+        "rowHeight": 0.85,
+        "alignValue": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "UP",
+                  "color": "green",
+                  "index": 0
+                },
+                "0": {
+                  "text": "DOWN",
+                  "color": "red",
+                  "index": 1
+                },
+                "-1": {
+                  "text": "LINK DOWN",
+                  "color": "orange",
+                  "index": 2
+                },
+                "-2": {
+                  "text": "UNKNOWN",
+                  "color": "gray",
+                  "index": 3
+                }
+              }
+            }
+          ],
+          "custom": {
+            "spanNulls": false,
+            "fillOpacity": 80
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "title": "Received · packets / second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "last_over_time({job=\"teras\",kind=\"port\",switch=~\"$switch\",iface=~\"$iface\"} | json rx_pps=\"rx_pps\" | unwrap rx_pps | __error__=\"\" [45s]) by (switch, iface)",
+          "legendFormat": "{{switch}} / {{iface}}",
+          "editorMode": "code",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "title": "Received · cumulative packets",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "last_over_time({job=\"teras\",kind=\"port\",switch=~\"$switch\",iface=~\"$iface\"} | json rx_packets=\"rx_packets\" | unwrap rx_packets | __error__=\"\" [45s]) by (switch, iface)",
+          "legendFormat": "{{switch}} / {{iface}}",
+          "editorMode": "code",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "title": "Transmitted · packets / second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "last_over_time({job=\"teras\",kind=\"port\",switch=~\"$switch\",iface=~\"$iface\"} | json tx_pps=\"tx_pps\" | unwrap tx_pps | __error__=\"\" [45s]) by (switch, iface)",
+          "legendFormat": "{{switch}} / {{iface}}",
+          "editorMode": "code",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "title": "Transmitted · cumulative packets",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "last_over_time({job=\"teras\",kind=\"port\",switch=~\"$switch\",iface=~\"$iface\"} | json tx_packets=\"tx_packets\" | unwrap tx_packets | __error__=\"\" [45s]) by (switch, iface)",
+          "legendFormat": "{{switch}} / {{iface}}",
+          "editorMode": "code",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "title": "Network state changes",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "{job=\"teras\",kind=\"change\",switch=~\"$switch\",iface=~\"$iface\"} | json | line_format \"{{.switch}} {{.iface}}   {{.previous}} → {{.state}}\"",
+          "legendFormat": "",
+          "editorMode": "code",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "title": "C5 recovery history",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 34,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "{job=\"teras\",kind=\"repair\",switch=~\"$switch\",iface=~\"$iface\"} | json | line_format \"{{.switch}} {{.iface}}   {{.result}}   attempt {{.attempts}}\"",
+          "legendFormat": "",
+          "editorMode": "code",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      }
+    }
+  ],
+  "links": [
+    {
+      "type": "dashboards",
+      "tags": [
+        "teras"
+      ],
+      "asDropdown": false,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ]
+}
