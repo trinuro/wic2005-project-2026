@@ -195,6 +195,52 @@ class PipelineOperationTests(unittest.TestCase):
         loader.assert_called_once_with("intent.yaml", ".env")
         factory.assert_called_once_with(validated_config=validated_intent)
 
+    def test_replace_intent_preserves_runtime_details(self):
+        intent = sample_intent()
+        network = Mock()
+        network.config = copy.deepcopy(intent)
+        network.config["docker_containers"] = ["container-object"]
+        network.config["teras:underlay"]["controller"] = {
+            "name": "teras-onos"
+        }
+        network.config["teras:underlay"]["devices"][0]["dpid"] = "of:1"
+        network.config["teras:tenants"][0]["hosts"][0]["mac"] = "02:00:00:00:00:01"
+        network.desired_snapshot.return_value = NetworkSnapshot()
+        with patch("change_pipeline.read_config", return_value=intent):
+            pipeline = ChangePipeline(
+                "intent.yaml",
+                ".env",
+                network_factory=Mock(return_value=network),
+            )
+
+        updated = copy.deepcopy(intent)
+        updated["teras:acls"] = [
+            {
+                "name": "block-one",
+                "src": "PC1",
+                "dst": "PC2",
+                "action": "block",
+            }
+        ]
+        pipeline.replace_intent(updated)
+
+        self.assertEqual(
+            pipeline.network.config["docker_containers"],
+            ["container-object"],
+        )
+        self.assertEqual(
+            pipeline.network.config["teras:underlay"]["controller"]["name"],
+            "teras-onos",
+        )
+        self.assertEqual(
+            pipeline.network.config["teras:underlay"]["devices"][0]["dpid"],
+            "of:1",
+        )
+        self.assertEqual(
+            pipeline.network.config["teras:tenants"][0]["hosts"][0]["mac"],
+            "02:00:00:00:00:01",
+        )
+
     def test_validation_failure_prevents_network_construction(self):
         factory = Mock()
         with patch(

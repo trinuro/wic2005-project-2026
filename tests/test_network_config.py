@@ -458,6 +458,229 @@ class YangAndRunningConfigTests(unittest.TestCase):
             {"name": "eth0", "ipv4_address": "10.0.0.3/24", "ipv6_address": "2001:2616::3/64"},
         )
 
+    def test_openflow_running_config_yaml_contains_standardized_runtime_fields(self):
+        config = self.sample_intent()
+        config["teras:underlay"]["controller"] = {
+            "name": "teras-onos",
+            "ipv4_address": "10.0.0.2/24",
+            "ipv6_address": "2001:2616::2/64",
+            "openflow_port": 6653,
+            "rest_port": 8181,
+            "mgmt_network": "teras-of-mgmt",
+        }
+        config["teras:underlay"]["devices"][0].update(
+            {
+                "dummy_address": "10.0.0.1/32",
+                "dummy_ipv6_address": "2001:2616::1/128",
+                "mgmt_ipv4": "10.0.0.3/24",
+                "mgmt_ipv6": "2001:2616::3/64",
+                "dpid": "of:0000000000000001",
+                "interfaces": [
+                    {
+                        "name": "v0-S1",
+                        "ipv4_address": "10.0.0.129/30",
+                        "ipv6_address": "2001:2616:0:1::1/64",
+                        "mac": "02:00:00:00:00:01",
+                    }
+                ],
+            }
+        )
+        config["teras:connections"]["switch-to-controller"] = [
+            {
+                "src": "S1",
+                "dst": "teras-onos",
+                "src_ipv4": "10.0.0.3/24",
+                "src_ipv6": "2001:2616::3/64",
+                "dst_ipv4": "10.0.0.2/24",
+                "dst_ipv6": "2001:2616::2/64",
+                "openflow_port": 6653,
+            },
+            {
+                "src": "S2",
+                "dst": "teras-onos",
+                "src_ipv4": "10.0.0.4/24",
+                "src_ipv6": "2001:2616::4/64",
+                "dst_ipv4": "10.0.0.2/24",
+                "dst_ipv6": "2001:2616::2/64",
+                "openflow_port": 6653,
+            },
+        ]
+        config["teras:tenants"][0]["hosts"][0].update(
+            {
+                "interface": "v1-csnet-PC1",
+                "mac": "02:00:00:00:00:11",
+                "vxlan": "vni-100",
+                "vni": 100,
+            }
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "running_config.yaml"
+            network = Network.__new__(Network)
+            network.path_to_venv = ".env"
+            network.config = config
+            exported = network.dump_running_config(str(path))
+            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(exported, loaded)
+        self.assertEqual(
+            loaded["teras:underlay"]["devices"][0]["interfaces"][0]["mac"],
+            "02:00:00:00:00:01",
+        )
+        self.assertEqual(
+            loaded["teras:tenants"][0]["hosts"][0]["mac"],
+            "02:00:00:00:00:11",
+        )
+        self.assertTrue(verify_running_config(loaded, ".env"))
+
+    def test_openflow_policy_snapshot_tracks_containers_and_flow_hash(self):
+        network = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        network.config = deepcopy(self.sample_intent())
+        network.config["teras:acls"] = [
+            {
+                "name": "block-one",
+                "src": "csnet-PC1",
+                "dst": "csnet-PC3",
+                "action": "block",
+            }
+        ]
+        network.config["teras:connections"]["s2s_detailed"] = [
+            {"src": "S1", "dst": "S2"}
+        ]
+        network.config["teras:connections"]["h2s_detailed"] = [
+            {"host": "csnet-PC1", "switch": "S1"}
+        ]
+        network._openflow_build_started = True
+        network._runtime_acls = deepcopy(network.config["teras:acls"])
+        network.controller = SimpleNamespace(
+            container_name="teras-onos",
+            get_app_flows=lambda: [
+                {
+                    "priority": 45000,
+                    "timeout": 0,
+                    "isPermanent": True,
+                    "deviceId": "of:1",
+                    "tableId": 0,
+                    "state": "ADDED",
+                    "selector": {
+                        "criteria": [
+                            {"type": "ETH_DST", "mac": "FF:FF:FF:FF:FF:FF"},
+                            {"type": "IN_PORT", "port": 3},
+                        ]
+                    },
+                    "treatment": {
+                        "instructions": [{"type": "NOACTION"}],
+                        "deferred": [],
+                    },
+                }
+            ],
+            compile_flows=lambda config, dpids: [
+                {
+                    "priority": 45000,
+                    "timeout": 0,
+                    "isPermanent": True,
+                    "deviceId": "of:1",
+                    "selector": {
+                        "criteria": [
+                            {"type": "IN_PORT", "port": "3"},
+                            {"type": "ETH_DST", "mac": "ff:ff:ff:ff:ff:ff"},
+                        ]
+                    },
+                    "treatment": {
+                        "instructions": []
+                    },
+                }
+            ],
+        )
+        network.switch_to_dpid = {"S1": "of:1", "S2": "of:2"}
+        network.client = SimpleNamespace(
+            containers=SimpleNamespace(
+                list=lambda **kwargs: [
+                    SimpleNamespace(name="teras-onos", status="running"),
+                    SimpleNamespace(name="S1", status="running"),
+                    SimpleNamespace(name="S2", status="running"),
+                    SimpleNamespace(name="csnet-PC1", status="running"),
+                ]
+            )
+        )
+
+        desired = network.desired_snapshot()
+        actual = network.observe_state()
+
+        self.assertEqual(desired.resources.keys(), actual.resources.keys())
+        self.assertEqual(
+            desired.resources["openflow-policy:current"]["flow_hash"],
+            actual.resources["openflow-policy:current"]["flow_hash"],
+        )
+        self.assertEqual(
+            actual.resources["openflow-policy:current"]["containers"]["S1"],
+            "running",
+        )
+        self.assertEqual(
+            actual.resources["openflow-policy:current"]["switch-to-switch"],
+            [{"src": "S1", "dst": "S2"}],
+        )
+
+    def test_openflow_policy_update_reconciles_acl_only(self):
+        network = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        network.reconcile_openflow = Mock(return_value=3)
+        before = {
+            "switch-to-switch": [{"src": "S1", "dst": "S2"}],
+            "host-to-switch": [{"src": "PC1", "dst": "S1"}],
+            "acls": [],
+        }
+        after = {**before, "acls": [{"name": "block-one"}]}
+
+        network.apply_change(
+            Mock(
+                resource="openflow-policy:current",
+                action="update",
+                before=before,
+                after=after,
+            )
+        )
+
+        network.reconcile_openflow.assert_called_once_with()
+
+    def test_openflow_policy_update_rebuilds_for_topology_changes(self):
+        network = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        network.rebuild_openflow = Mock()
+
+        network.apply_change(
+            Mock(
+                resource="openflow-policy:current",
+                action="update",
+                before={"switch-to-switch": [], "host-to-switch": []},
+                after={
+                    "switch-to-switch": [{"src": "S1", "dst": "S2"}],
+                    "host-to-switch": [],
+                },
+            )
+        )
+
+        network.rebuild_openflow.assert_called_once_with()
+
+    def test_openflow_policy_create_rebuilds_when_runtime_topology_differs(self):
+        network = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        network._openflow_build_started = True
+        network.config = deepcopy(self.sample_intent())
+        network._runtime_acls = []
+        network.config["teras:connections"]["s2s_detailed"] = []
+        network.config["teras:connections"]["h2s_detailed"] = []
+        network.rebuild_openflow = Mock()
+        network.reconcile_openflow = Mock()
+
+        network.apply_change(
+            Mock(
+                resource="openflow-policy:current",
+                action="create",
+                after=network._policy_spec(network.config),
+            )
+        )
+
+        network.rebuild_openflow.assert_called_once_with()
+        network.reconcile_openflow.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

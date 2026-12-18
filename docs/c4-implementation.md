@@ -5,6 +5,11 @@ changes through APIs, and checks the running network afterward. It can be run
 from the CLI (`main.py --reconcile`) or through the FastAPI service in
 `api.py`.
 
+C4 reconciles **OpenFlow policy by default** and can still reconcile the
+**static VXLAN topology** with `--static --reconcile` or
+`--network-mode static`. Running `main.py` without a mode builds OpenFlow once,
+without the plan/approve/apply/verify loop.
+
 ## 1. Entry point: `main()`
 
 In [`main.py`](../main.py), `main()` selects the requested mode. With
@@ -23,12 +28,15 @@ network is still running.
 
 `ChangePipeline` in [`change_pipeline.py`](../change_pipeline.py) first calls
 `read_config()` to validate the intent against the YANG model. Only after that
-does it initialize the network API. `build_desired_state()` converts the
-validated intent into a normalized resource map. Resources include containers,
-underlay interfaces and links, tenant bridges, VXLAN interfaces, and routes.
+does it initialize the network API. OpenFlow mode uses
+`OpenFlowNetwork.desired_snapshot()` to represent the normalized topology,
+ACLs, managed containers, and expected ONOS flow hash. Static mode uses
+`build_desired_state()` for containers, underlay interfaces and links, tenant
+bridges, VXLAN interfaces, and routes.
 
-`ChangePipeline.plan()` asks `Network.observe_state()` for the current runtime
-snapshot, then passes that and the desired snapshot to `create_plan()`.
+`ChangePipeline.plan()` asks the selected network implementation for the
+current runtime snapshot, then passes that and the desired snapshot to
+`create_plan()`.
 `create_plan()` compares resources by ID:
 
 - desired but absent resources become **create** actions;
@@ -48,15 +56,15 @@ since preview, it raises `StalePlanError` rather than applying a plan based on
 outdated information.
 
 For a current approved plan, `apply_plan()` orders the operations and calls
-`Network.apply_change()` for each resource. This uses the Docker SDK and
-pyroute2 APIs rather than manual network commands. An **update** is applied as
-a delete followed by a create from the desired specification. For example, an
-updated VXLAN interface is recreated with its intended VNI, local endpoint,
-bridge attachment, and peer forwarding entries.
+the selected network's `apply_change()`. OpenFlow ACL-only updates synchronize
+the compiled flow set through ONOS. Topology changes safely remove the existing
+managed topology and rebuild it from the updated intent. Static updates use
+Docker SDK and pyroute2.
 
 ## REST API
 
-`api.py` exposes this workflow as HTTP endpoints. FastAPI generates the
+`api.py` exposes this workflow as HTTP endpoints. It defaults to OpenFlow and
+supports `--network-mode static` for the VXLAN backend. FastAPI generates the
 interactive API page at `/docs` and the OpenAPI schema at `/openapi.json`.
 Clients can create and inspect a plan, explicitly approve it for application,
 and request a verification. The API accepts a plan ID instead of accepting
@@ -74,11 +82,13 @@ See [api.md](api.md) for full endpoint documentation and [evidence/openapi.json]
 
 ### Using the API with curl
 
-Start the API in a terminal and keep it running:
+Start the OpenFlow API in a terminal and keep it running:
 
 ```bash
 sudo .env/bin/python api.py --intent-file config/intent.yaml
 ```
+
+Use `--network-mode static` to run the same workflow against the VXLAN backend.
 
 In another terminal, confirm it is up and ask it to build a plan:
 
@@ -116,9 +126,40 @@ When nothing has changed, verification returns `"matches": true` and a new
 plan returns `"no_changes": true` with an empty `changes` list. Approving and
 applying that no-op plan applies zero changes.
 
+### Creating intent versions and changing ACLs
+
+Create a validated intent version without replacing `config/intent.yaml`:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/intents \
+  -H 'Content-Type: application/json' \
+  -d '{"intent": {...}}'
+```
+
+Use the returned `intent_id` when creating a plan:
+
+```bash
+curl -sS -X POST "http://127.0.0.1:8000/plans?intent_id=INTENT_ID"
+```
+
+To add or delete an ACL, use:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/acls \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Block-PC1-to-PC2","src":"csnet-PC1","dst":"csnet-PC2","action":"block"}'
+
+curl -sS -X DELETE http://127.0.0.1:8000/acls/Block-PC1-to-PC2
+```
+
+Both operations validate the complete intent, save a new file in
+`config/intents/`, activate that version, and return a plan. The original
+`config/intent.yaml` remains unchanged.
+
 ## 4. Observe and verify runtime state
 
-`Network.observe_state()` inspects only resources owned by this pipeline:
+OpenFlow observation reads managed containers and app-owned ONOS flows.
+Static observation inspects only resources owned by this pipeline:
 containers have Teras labels and network interfaces have Teras aliases. This
 ownership boundary avoids adopting or changing unrelated resources.
 
@@ -132,6 +173,19 @@ absent from the actual snapshot and the planner proposes creating it.
 After applying, `ChangePipeline.verify()` calls `verify_network()`, which takes
 a fresh observation and compares it with desired state. The CLI reports a
 match or lists the resources that still differ.
+
+## OpenFlow runtime export
+
+The default OpenFlow build writes `config/running_config.txt` as YAML. It
+includes controller details, switch management addresses and DPIDs, interface
+names and MAC addresses, host interfaces and MAC addresses, and OpenFlow link
+details. `verify_running_config()` validates this read-only state with
+`ContentType.all`; the same data is rejected by intent validation because it
+is platform-managed rather than operator-configured.
+
+The OpenFlow runtime export is evidence for the OpenFlow implementation. C4
+verification remains a separate live-state comparison for the static VXLAN
+resources it manages.
 
 ## Manual-drift demonstration
 

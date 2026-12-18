@@ -42,8 +42,11 @@ Use [`main.py`](main.py) for interactive lifecycle management across all network
 # Default: OpenFlow-managed OVS switches + ONOS controller
 sudo .env/bin/python main.py -f config/intent.yaml
 
-# C4 safe incremental pipeline (preview -> approve -> apply -> verify)
+# C4 OpenFlow policy pipeline (preview -> approve -> apply -> verify)
 sudo .env/bin/python main.py --reconcile -f config/intent.yaml
+
+# C4 static VXLAN pipeline
+sudo .env/bin/python main.py --reconcile --static -f config/intent.yaml
 
 # Legacy static full-mesh VXLAN network + nftables ACLs
 sudo .env/bin/python main.py --static -f config/intent.yaml
@@ -67,6 +70,9 @@ Use [`api.py`](api.py) to drive the safe C4 change pipeline (`ChangePipeline`) o
 ```bash
 sudo .env/bin/python api.py --intent-file config/intent.yaml
 ```
+
+The API defaults to OpenFlow C4. Add `--network-mode static` to use the
+static VXLAN backend.
 
 By default it listens on `127.0.0.1:8000` (interactive Swagger UI at <http://127.0.0.1:8000/docs> and OpenAPI schema at <http://127.0.0.1:8000/openapi.json>).
 
