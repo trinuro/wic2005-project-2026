@@ -9,12 +9,24 @@ from unittest.mock import Mock, patch
 from fastapi.testclient import TestClient
 
 from api import create_app
+from api_auth import make_account
 from change_pipeline import (
     ApplyResult,
     Change,
     ChangePlan,
     VerificationResult,
 )
+
+
+ADMIN_TOKEN = "admin-test-token"
+READER_TOKEN = "reader-test-token"
+
+
+def test_accounts():
+    return {
+        "admin": make_account("admin", "admin", ADMIN_TOKEN),
+        "reader": make_account("reader", "read", READER_TOKEN),
+    }
 
 
 class ApiTests(unittest.TestCase):
@@ -62,7 +74,10 @@ class ApiTests(unittest.TestCase):
             create_app(
                 pipeline_factory=pipeline_factory,
                 intent_directory=self.tempdir.name,
-            )
+                accounts=test_accounts(),
+                audit_log=str(Path(self.tempdir.name) / "audit.log"),
+            ),
+            headers={"Authorization": f"Bearer {ADMIN_TOKEN}"},
         )
         self.client = self.client_context.__enter__()
         self.addCleanup(self.client_context.__exit__, None, None, None)
@@ -263,7 +278,14 @@ class ApiTests(unittest.TestCase):
             return pipeline
 
         caller_thread = threading.get_ident()
-        with TestClient(create_app(pipeline_factory=pipeline_factory)) as client:
+        app = create_app(
+            pipeline_factory=pipeline_factory,
+            accounts=test_accounts(),
+            audit_log=str(Path(self.tempdir.name) / "lifecycle-audit.log"),
+        )
+        with TestClient(
+            app, headers={"Authorization": f"Bearer {READER_TOKEN}"}
+        ) as client:
             response = client.get("/verification")
 
         self.assertEqual(response.status_code, 200)

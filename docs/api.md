@@ -7,6 +7,7 @@
 - Stale plans are rejected with `409 Conflict` if runtime state changed between planning and applying.
 - Runtime state is re-verified against intent after applying changes.
 - It does **not** expose raw Docker or `pyroute2` operations.
+- Every endpoint except `/health` requires an API token, with an `admin` (read/write) and a `reader` (read-only) account, and every request is audited (see [Authentication & Auditing](#authentication--auditing)).
 
 For interactive terminal usage, see the [CLI Guide (`main.py`)](cli.md).
 
@@ -14,7 +15,13 @@ For interactive terminal usage, see the [CLI Guide (`main.py`)](cli.md).
 
 ## Starting the Server
 
-Run `api.py` with privileges sufficient for Docker and cross-namespace Netlink operations:
+Create the API tokens once (see [Authentication & Auditing](#authentication--auditing)):
+
+```bash
+.env/bin/python api.py --create-tokens
+```
+
+Then run `api.py` with privileges sufficient for Docker and cross-namespace Netlink operations:
 
 ```bash
 sudo .env/bin/python api.py --intent-file config/intent.yaml
@@ -30,6 +37,10 @@ sudo .env/bin/python api.py --intent-file config/intent.yaml
 | `--port` | TCP port to listen on. | `8000` |
 | `--underlay` | Underlay IP family (`ipv4` or `ipv6`) for VXLAN VTEP bindings in static mode. | `ipv4` |
 | `--network-mode` | C4 backend: `openflow` or `static`. | `openflow` |
+| `--token-file` | YAML file with the SHA-256 hashes of the API tokens. | `config/api-tokens.yaml` |
+| `--audit-log` | JSON Lines file that records every request. | `logs/audit.log` |
+| `--create-tokens` | Create new `admin` and `reader` tokens, print them once, and exit. | — |
+| `--force` | With `--create-tokens`, replace an existing token file. | — |
 
 `api.py` also exposes a module-level ASGI `app` created via `create_app()` with default arguments (`config/intent.yaml`, `.env`, `ipv4_underlay=True`, `OpenFlowNetwork`).
 
@@ -37,7 +48,58 @@ sudo .env/bin/python api.py --intent-file config/intent.yaml
 
 - **Startup & Shutdown**: During FastAPI lifespan startup, the server initializes `ChangePipeline` (validating intent and building the desired snapshot). When the server stops (`Ctrl+C` / `SIGTERM`), lifespan cleanup calls `pipeline.network.shutdown()` to stop and remove all managed containers.
 - **Thread Safety**: All synchronous Docker/`pyroute2` calls run on a dedicated single-worker `ThreadPoolExecutor` serialized behind an `asyncio.Lock` so `pyroute2` never blocks FastAPI's event loop.
-- **Security**: The API binds to `127.0.0.1` by default and has **no built-in authentication or authorization**. Do not bind it to a public or untrusted interface (`0.0.0.0`) without placing authentication/TLS in front of it.
+- **Security**: The API binds to `127.0.0.1` by default and requires a bearer token on every endpoint except `/health`. It does not provide TLS: tokens travel in plain text, so do not bind it to a public or untrusted interface (`0.0.0.0`) without a TLS reverse proxy in front of it.
+
+---
+
+## Authentication & Auditing
+
+Code: [`api_auth.py`](../api_auth.py).
+
+### Accounts and roles
+
+| Account | Role | Can use |
+| --- | --- | --- |
+| `admin` | `admin` | Every endpoint, including `POST /plans`, `POST /plans/{id}/apply`, `POST /intents`, `POST /acls`, `DELETE /acls/{name}` and `GET /audit` |
+| `reader` | `read` | `GET /auth/whoami`, `GET /intents`, `GET /plans/{id}`, `GET /verification` |
+| (no token) | — | `GET /health`, `/docs`, `/openapi.json` |
+
+`POST /plans` is admin-only because it can switch the active intent (`?intent_id=`).
+
+Clients send the token as `Authorization: Bearer <token>`. A missing or wrong token returns **401** (with `WWW-Authenticate: Bearer`); a valid `reader` token on an admin endpoint returns **403**.
+
+### Creating tokens
+
+```bash
+.env/bin/python api.py --create-tokens            # refuses to overwrite an existing file
+.env/bin/python api.py --create-tokens --force    # rotate both tokens
+```
+
+The two tokens are printed **once**. Only their SHA-256 hashes are written to `config/api-tokens.yaml` (mode `0600`, gitignored; format in [`config/api-tokens.yaml.example`](../config/api-tokens.yaml.example)). Tokens are compared in constant time.
+
+The API **fails closed**: if the token file is missing or invalid, or the audit log cannot be written, it refuses to start, before any Docker or Netlink work.
+
+### Audit log
+
+Every request (except `/docs` and `/openapi.json`) is appended as one JSON line to `logs/audit.log` (mode `0600`, gitignored). Tokens and their hashes are never logged.
+
+```json
+{"time": "2026-12-22T04:45:49.111+00:00", "account": "admin", "role": "admin", "client": "127.0.0.1",
+ "method": "POST", "path": "/plans/50af6eb9-.../apply", "query": null, "status": 200,
+ "outcome": "allowed", "reason": null, "detail": {"approved": true, "applied": 1, "verified": true},
+ "duration_ms": 1.2}
+```
+
+| `outcome` | Meaning |
+| --- | --- |
+| `public` | Endpoint needs no token (`/health`) |
+| `unauthenticated` | Missing or invalid token (`reason` says which); `account` is `anonymous` |
+| `denied` | Valid token, but its role cannot use the endpoint |
+| `allowed` | Valid token and role; `status` shows what the endpoint returned |
+
+`detail` records what was changed: `plan_id`/`changes` for plans, `approved`/`applied`/`verified` for apply, `intent_id` for intents, and `acl`/`src`/`dst` for ACL changes.
+
+To read it: `GET /audit?limit=N` (admin only, newest last, 1–1000, default 100), or `tail -f logs/audit.log | jq .` on the host.
 
 ---
 
@@ -45,8 +107,10 @@ sudo .env/bin/python api.py --intent-file config/intent.yaml
 
 When the server is running:
 
-- **Swagger UI**: <http://127.0.0.1:8000/docs>
+- **Swagger UI**: <http://127.0.0.1:8000/docs>. Every endpoint has a badge with the role it needs. Click **Authorize** and paste a token: a banner then shows the account, its role and lists what it can and cannot do (from `GET /auth/whoami`), and each endpoint is marked **✓ You can use this** or **🔒 Admin only** (locked ones are dimmed). A wrong token shows **Token rejected (401)**; **Logout** clears it. The page code is in [`api_docs.py`](../api_docs.py).
 - **OpenAPI 3.1 JSON**: <http://127.0.0.1:8000/openapi.json>
+
+Each operation in the schema carries `x-required-roles` (`[]` = no token, `["admin"]`, or `["admin", "read"]`) and a **Required role** line in its description.
 
 A generated snapshot of the OpenAPI specification (`Teras Hub Network Change API`, v`1.0.0`) is tracked at [evidence/openapi.json](evidence/openapi.json).
 
@@ -56,9 +120,32 @@ A generated snapshot of the OpenAPI specification (`Teras Hub Network Change API
 
 ### `GET /health`
 
-Check whether the API service is running.
+Check whether the API service is running. No token needed.
 
 - **200 OK**: `{"status": "ok"}`
+
+### `GET /auth/whoami`
+
+Return the account and role the token belongs to, and which endpoints that role can and cannot call. Any valid token.
+
+- **200 OK** (`WhoAmIResponse`):
+  ```json
+  {
+    "account": "reader",
+    "role": "read",
+    "allowed": [
+      {"method": "GET", "path": "/verification", "summary": "Compare current runtime state with intent", "required_roles": ["admin", "read"]}
+    ],
+    "denied": [
+      {"method": "POST", "path": "/plans", "summary": "Create a plan from validated intent and observed state", "required_roles": ["admin"]}
+    ]
+  }
+  ```
+- **401 Unauthorized**: missing or invalid token
+
+### `GET /audit`
+
+Return the newest audit entries (admin only). Query: `limit` (1–1000, default 100).
 
 ### `POST /intents`
 
@@ -180,25 +267,32 @@ sudo .env/bin/python api.py --intent-file config/intent.yaml
 Run the plan/approve/apply/verify cycle in Terminal 2:
 
 ```bash
-# 1. Health check
+ADMIN='<admin token>'; READER='<reader token>'
+A=(-H "Authorization: Bearer $ADMIN"); R=(-H "Authorization: Bearer $READER")
+
+# 1. Health check (no token) and token check
 curl -sS http://127.0.0.1:8000/health
+curl -sS "${R[@]}" http://127.0.0.1:8000/auth/whoami
 
-# 2. Generate a plan and capture plan_id
-PLAN_ID=$(curl -sS -X POST http://127.0.0.1:8000/plans | python3 -c "import sys, json; print(json.load(sys.stdin)['plan_id'])")
+# 2. Generate a plan and capture plan_id (admin)
+PLAN_ID=$(curl -sS "${A[@]}" -X POST http://127.0.0.1:8000/plans | python3 -c "import sys, json; print(json.load(sys.stdin)['plan_id'])")
 
-# 3. Inspect the generated plan
-curl -sS http://127.0.0.1:8000/plans/$PLAN_ID
+# 3. Inspect the generated plan (reader is enough)
+curl -sS "${R[@]}" http://127.0.0.1:8000/plans/$PLAN_ID
 
-# 4. Explicitly approve and apply the plan
-curl -sS -X POST http://127.0.0.1:8000/plans/$PLAN_ID/apply \
+# 4. Explicitly approve and apply the plan (admin)
+curl -sS "${A[@]}" -X POST http://127.0.0.1:8000/plans/$PLAN_ID/apply \
   -H 'Content-Type: application/json' \
   -d '{"approved": true}'
 
-# 5. Verify runtime state independently
-curl -sS http://127.0.0.1:8000/verification
+# 5. Verify runtime state independently (reader)
+curl -sS "${R[@]}" http://127.0.0.1:8000/verification
 
 # 6. Confirm idempotency (second plan shows no_changes: true, changes: [])
-curl -sS -X POST http://127.0.0.1:8000/plans
+curl -sS "${A[@]}" -X POST http://127.0.0.1:8000/plans
+
+# 7. Read the audit trail (admin)
+curl -sS "${A[@]}" "http://127.0.0.1:8000/audit?limit=10"
 ```
 
 Recorded live output for this sequence is available in [evidence/c4-evidence.md](evidence/c4-evidence.md).

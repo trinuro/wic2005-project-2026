@@ -68,8 +68,15 @@ For all flags, modes, and workflows, see [docs/cli.md](docs/cli.md).
 Use [`api.py`](api.py) to drive the safe C4 change pipeline (`ChangePipeline`) over HTTP for scripts and automation:
 
 ```bash
+# Once: create the admin and read-only tokens (printed once, only hashes are saved)
+.env/bin/python api.py --create-tokens
+
 sudo .env/bin/python api.py --intent-file config/intent.yaml
 ```
+
+Every endpoint except `/health` needs `Authorization: Bearer <token>`. The
+`admin` token can do everything; the `reader` token can only read (GET). Every
+request is recorded in `logs/audit.log`.
 
 The API defaults to OpenFlow C4. Add `--network-mode static` to use the
 static VXLAN backend.
@@ -79,11 +86,13 @@ By default it listens on `127.0.0.1:8000` (interactive Swagger UI at <http://127
 Typical workflow from another terminal:
 
 ```bash
-curl -sS -X POST http://127.0.0.1:8000/plans
+ADMIN='<admin token>'; READER='<reader token>'
+curl -sS -X POST http://127.0.0.1:8000/plans -H "Authorization: Bearer $ADMIN"
 curl -sS -X POST http://127.0.0.1:8000/plans/PLAN_ID/apply \
+  -H "Authorization: Bearer $ADMIN" \
   -H 'Content-Type: application/json' \
   -d '{"approved": true}'
-curl -sS http://127.0.0.1:8000/verification
+curl -sS http://127.0.0.1:8000/verification -H "Authorization: Bearer $READER"
 ```
 
 For full endpoint specifications, status codes, options, and examples, see [docs/api.md](docs/api.md).
