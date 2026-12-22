@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import uvicorn
 import yaml
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from pydantic import BaseModel
 
 import telemetry
@@ -26,6 +26,21 @@ from change_pipeline import (
     VerificationResult,
 )
 from access_control import blocked_destinations
+from api_auth import (
+    Account,
+    AuditLog,
+    AuditMiddleware,
+    AuthConfigError,
+    add_audit_detail,
+    create_token_file,
+    endpoint_permissions,
+    label_routes,
+    load_accounts,
+    require_admin,
+    require_read,
+    validate_accounts,
+)
+from api_docs import swagger_page
 from network import InvalidConfigError, Network, read_config
 from openflow_network import OpenFlowNetwork
 
@@ -86,6 +101,20 @@ class ACLChangeResponse(BaseModel):
     plan: PlanResponse
 
 
+class EndpointPermission(BaseModel):
+    method: str
+    path: str
+    summary: str
+    required_roles: list[str]
+
+
+class WhoAmIResponse(BaseModel):
+    account: str
+    role: str
+    allowed: list[EndpointPermission]
+    denied: list[EndpointPermission]
+
+
 @dataclass
 class StoredPlan:
     plan: ChangePlan
@@ -130,9 +159,22 @@ def create_app(
     pipeline_factory: Callable[..., ChangePipeline] = ChangePipeline,
     network_factory: Callable[..., Network] = OpenFlowNetwork,
     intent_directory: str = "config/intents",
+    token_file: str = "config/api-tokens.yaml",
+    audit_log: str = "logs/audit.log",
+    accounts: dict[str, Account] | None = None,
 ) -> FastAPI:
+    audit = AuditLog(audit_log)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        # Fail closed before touching Docker: no tokens or no audit log, no API.
+        if accounts is None:
+            app.state.accounts = load_accounts(token_file)
+        else:
+            validate_accounts(accounts)
+            app.state.accounts = dict(accounts)
+        audit.open()
+        app.state.audit_log = audit
         executor = ThreadPoolExecutor(
             max_workers=1,
             thread_name_prefix="teras-network-api",
@@ -245,7 +287,19 @@ def create_app(
         ),
         version="1.0.0",
         lifespan=lifespan,
+        docs_url=None,
     )
+    app.add_middleware(AuditMiddleware, audit_log=audit)
+    read_only = [Depends(require_read)]
+    admin_only = [Depends(require_admin)]
+    auth_errors = {
+        401: {"description": "Missing or invalid API token"},
+        403: {"description": "This account's role cannot use this endpoint"},
+    }
+
+    @app.get("/docs", include_in_schema=False)
+    def docs():
+        return swagger_page(app.openapi_url, app.title)
 
     if telemetry.enabled():
         app.middleware("http")(telemetry.record_request)
@@ -254,16 +308,50 @@ def create_app(
     def health():
         return {"status": "ok"}
 
+    @app.get(
+        "/auth/whoami",
+        response_model=WhoAmIResponse,
+        tags=["auth"],
+        summary="Show the token's account, role, and the endpoints it can use",
+        responses=auth_errors,
+    )
+    async def whoami(request: Request, account: Account = Depends(require_read)):
+        allowed, denied = endpoint_permissions(request.app, account.role)
+        return WhoAmIResponse(
+            account=account.name,
+            role=account.role,
+            allowed=allowed,
+            denied=denied,
+        )
+
+    @app.get(
+        "/audit",
+        response_model=list[dict[str, Any]],
+        tags=["auth"],
+        summary="Read the newest audit log entries (admin only)",
+        dependencies=admin_only,
+        responses=auth_errors,
+    )
+    async def read_audit(
+        request: Request,
+        limit: int = Query(100, ge=1, le=1000),
+    ):
+        return await asyncio.to_thread(request.app.state.audit_log.tail, limit)
+
     @app.post(
         "/plans",
         response_model=PlanResponse,
         status_code=status.HTTP_201_CREATED,
         tags=["change pipeline"],
         summary="Create a plan from validated intent and observed state",
+        dependencies=admin_only,
+        responses=auth_errors,
     )
     async def create_plan(request: Request, intent_id: str | None = None):
         async with request.app.state.pipeline_lock:
-            return await create_plan_response(request, intent_id)
+            plan = await create_plan_response(request, intent_id)
+            add_audit_detail(request, plan_id=plan.plan_id, changes=len(plan.changes))
+            return plan
 
     @app.post(
         "/intents",
@@ -271,6 +359,8 @@ def create_app(
         status_code=status.HTTP_201_CREATED,
         tags=["intent"],
         summary="Validate and save a new intent version",
+        dependencies=admin_only,
+        responses=auth_errors,
     )
     async def create_intent(payload: IntentRequest, request: Request):
         intent = validate_intent(payload.intent)
@@ -279,6 +369,7 @@ def create_app(
             "path": path,
             "intent": intent,
         }
+        add_audit_detail(request, intent_id=intent_id)
         return IntentResponse(intent_id=intent_id, path=path, intent=intent)
 
     @app.get(
@@ -286,6 +377,8 @@ def create_app(
         response_model=list[IntentResponse],
         tags=["intent"],
         summary="List saved intent versions",
+        dependencies=read_only,
+        responses=auth_errors,
     )
     async def list_intents(request: Request):
         return [
@@ -303,8 +396,11 @@ def create_app(
         status_code=status.HTTP_201_CREATED,
         tags=["intent"],
         summary="Add an ACL and create a plan for the resulting intent",
+        dependencies=admin_only,
+        responses=auth_errors,
     )
     async def add_acl(payload: ACLRequest, request: Request):
+        add_audit_detail(request, acl=payload.name, src=payload.src, dst=payload.dst)
         async with request.app.state.pipeline_lock:
             active = request.app.state.active_intent_id
             intent = deepcopy(request.app.state.intent_versions[active]["intent"])
@@ -320,6 +416,7 @@ def create_app(
             }
             await activate_intent(request, intent_id)
             plan = await create_plan_response(request, None)
+            add_audit_detail(request, intent_id=intent_id, plan_id=plan.plan_id)
             return ACLChangeResponse(
                 intent=IntentResponse(
                     intent_id=intent_id,
@@ -334,6 +431,8 @@ def create_app(
         response_model=ACLChangeResponse,
         tags=["intent"],
         summary="Delete an ACL and create a plan for the resulting intent",
+        dependencies=admin_only,
+        responses=auth_errors,
     )
     async def delete_acl(name: str, request: Request):
         async with request.app.state.pipeline_lock:
@@ -352,6 +451,7 @@ def create_app(
             }
             await activate_intent(request, intent_id)
             plan = await create_plan_response(request, None)
+            add_audit_detail(request, intent_id=intent_id, plan_id=plan.plan_id)
             return ACLChangeResponse(
                 intent=IntentResponse(
                     intent_id=intent_id,
@@ -366,7 +466,8 @@ def create_app(
         response_model=PlanResponse,
         tags=["change pipeline"],
         summary="Retrieve a previously generated plan",
-        responses={404: {"description": "Plan was not found"}},
+        dependencies=read_only,
+        responses={**auth_errors, 404: {"description": "Plan was not found"}},
     )
     async def get_plan(plan_id: str, request: Request):
         async with request.app.state.pipeline_lock:
@@ -384,8 +485,10 @@ def create_app(
         response_model=ApplyResponse,
         tags=["change pipeline"],
         summary="Apply a plan only when explicitly approved",
+        dependencies=admin_only,
         responses={
-            403: {"description": "Plan was not approved"},
+            401: {"description": "Missing or invalid API token"},
+            403: {"description": "Plan was not approved, or the role cannot apply"},
             404: {"description": "Plan was not found or was already applied"},
             409: {"description": "Runtime changed after the plan was created"},
         },
@@ -395,6 +498,7 @@ def create_app(
             stored = request.app.state.plans.get(plan_id)
             if stored is None or stored.applied:
                 raise HTTPException(status_code=404, detail="Plan not found")
+            add_audit_detail(request, approved=approval.approved)
             if not approval.approved:
                 raise HTTPException(status_code=403, detail="Plan was not approved")
             try:
@@ -415,6 +519,11 @@ def create_app(
                 request.app.state.pipeline.verify,
             )
             request.state.matches = verification.matches
+            add_audit_detail(
+                request,
+                applied=len(result.applied),
+                verified=verification.matches,
+            )
             response = ApplyResponse(
                 plan_id=plan_id,
                 applied=[_change_response(change) for change in result.applied],
@@ -428,6 +537,8 @@ def create_app(
         response_model=VerificationResponse,
         tags=["change pipeline"],
         summary="Compare current runtime state with intent",
+        dependencies=read_only,
+        responses=auth_errors,
     )
     async def verify(request: Request):
         async with request.app.state.pipeline_lock:
@@ -438,6 +549,7 @@ def create_app(
             request.state.matches = result.matches
             return _verification_response(result)
 
+    label_routes(app)
     return app
 
 
@@ -456,13 +568,49 @@ if __name__ == "__main__":
         choices=("openflow", "static"),
         default="openflow",
     )
+    parser.add_argument(
+        "--token-file",
+        default="config/api-tokens.yaml",
+        help="YAML file with the SHA-256 hashes of the admin and reader tokens",
+    )
+    parser.add_argument(
+        "--audit-log",
+        default="logs/audit.log",
+        help="JSON Lines file that records every API request",
+    )
+    parser.add_argument(
+        "--create-tokens",
+        action="store_true",
+        help="Create new admin and reader tokens, print them once, and exit",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="With --create-tokens, replace an existing token file",
+    )
     args = parser.parse_args()
+    if args.create_tokens:
+        try:
+            tokens = create_token_file(args.token_file, force=args.force)
+        except AuthConfigError as exc:
+            raise SystemExit(f"[!] {exc}")
+        print(f"[+] Wrote token hashes to {args.token_file}")
+        print("[!] Copy these tokens now; they are not stored and cannot be shown again.")
+        for name, token in tokens.items():
+            print(f"    {name}: {token}")
+        raise SystemExit(0)
+    try:
+        load_accounts(args.token_file)
+    except AuthConfigError as exc:
+        raise SystemExit(f"[!] {exc}")
     uvicorn.run(
         create_app(
             args.intent_file,
             args.venv,
             ipv4_underlay=args.underlay == "ipv4",
             network_factory=OpenFlowNetwork if args.network_mode == "openflow" else Network,
+            token_file=args.token_file,
+            audit_log=args.audit_log,
         ),
         host=args.host,
         port=args.port,

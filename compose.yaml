@@ -13,6 +13,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - runtime:/app/config
+      - audit:/app/logs
       - ${TERAS_INTENT:-./config/intent.yaml.example}:/app/config/intent.yaml:ro
       - logs:/var/log/teras
 
@@ -41,6 +42,7 @@ services:
 
 volumes:
   runtime:
+  audit:
   logs:
   positions:
   loki:

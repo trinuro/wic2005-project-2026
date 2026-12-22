@@ -23,25 +23,71 @@ teras_compose() {
     sudo env TERAS_AUTO_REPAIR=true docker compose -f compose.yaml -f compose.ubuntu.yaml "$@"
 }
 teras_compose config -q
-teras_compose up -d --build
+teras_compose build teras-api
+```
+
+## API authentication
+
+For a fresh deployment, generate the admin and reader tokens once.
+
+```bash
+teras_compose run --rm --no-deps teras-api python api.py --create-tokens
+```
+
+Save both tokens privately. They are displayed only once.
+Skip this step if the runtime volume already contains valid credentials.
+
+Only token hashes are stored in `/app/config/api-tokens.yaml` within
+the persistent runtime volume. Never commit real credentials.
+
+| Role | Permissions |
+|---|---|
+| Anonymous | GET /health |
+| Reader | Read-only network operations |
+| Admin | All operations, including plan approval and audit access |
+
+The API audit log is stored in `/app/logs/audit.log` using a separate
+persistent volume. Alloy does not collect this audit log.
+
+Grafana login credentials are independent of API tokens.
+
+Start the services after creating the credentials.
+
+```bash
+teras_compose up -d
 teras_compose ps
-curl -fsS http://127.0.0.1:8000/health
+curl -fsS --retry 5 --retry-connrefused --retry-delay 2 http://127.0.0.1:8000/health
 ```
 
 The image includes the project's pinned Python dependencies, the IETF modules installed by pyang, and network utilities. The build runs `python main.py --verify`. The Docker host still needs the kernel features in [the project prerequisites](../README.md). For kernel OVS, load the module on the VM before startup. Userspace OVS needs a working TUN device. The topology uses separate Alpine, OVS and ONOS containers. Ensure `alpine:latest` and `onosproject/onos:latest` are available on that daemon and architecture. The first OVS build needs network access.
 
 ## Preview, review and apply
 
+Creating and applying plans requires administrator privileges.
+Enter the admin token in the same Bash session.
+
 ```bash
-curl -fsS -X POST http://127.0.0.1:8000/plans
+read -rsp 'Admin token > ' TERAS_ADMIN_TOKEN
+printf '\n'
+
+teras_api() {
+    printf 'Authorization: Bearer %s\n' "${TERAS_ADMIN_TOKEN:?Enter admin token first}" | curl -fsS -H @- "$@"
+}
+```
+
+Preview the proposed changes.
+
+```bash
+teras_api -X POST http://127.0.0.1:8000/plans
 ```
 
 Review the returned changes and the selected intent. Only after approval, substitute the actual plan ID below. See the [API guide](api.md) for stale plans and verification.
 
 ```bash
-curl -fsS -X POST http://127.0.0.1:8000/plans/PLAN_ID/apply \
+teras_api -X POST http://127.0.0.1:8000/plans/PLAN_ID/apply \
   -H 'Content-Type: application/json' -d '{"approved":true}'
-curl -fsS http://127.0.0.1:8000/verification
+teras_api http://127.0.0.1:8000/verification
+unset TERAS_ADMIN_TOKEN
 ```
 
 Check `verification.matches`. A successful HTTP response can still report drift. No topology is created just by launching Compose. Before a successful OpenFlow build, the summary is zero and the port panels are empty. Static mode produces API records only and has no OpenFlow metrics.
@@ -84,6 +130,20 @@ teras_compose exec -T teras-api tail -n 10 /var/log/teras/events.log
 Look for DOWN, requested, UP and restored in chronological order. If the port remains down, restore it manually with `sudo docker exec S1 ovs-ofctl -O OpenFlow13 mod-port br0 v3-S1 up`. Verify connectivity with the ping above.
 
 ## Storage and troubleshooting
+
+### API authentication troubleshooting
+
+- HTTP 401 indicates a missing or invalid API token.
+- HTTP 403 indicates insufficient permissions or an unapproved plan.
+- If the API fails to start, check the token file and audit log permissions.
+- Use the same Compose project to retain credentials and audit records.
+- Removing persistent volumes will also remove stored credentials and audit history.
+
+```bash
+teras_compose logs --tail 50 teras-api
+```
+
+### Monitoring troubleshooting
 
 If current panels are empty, compare `date -u` on the Mac and VM with the UTC timestamps in network.log. With Chrony, inspect `chronyc tracking` and `chronyc sources -v`. A clock offset can hide fresh data from the 45-second queries.
 

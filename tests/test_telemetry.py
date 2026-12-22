@@ -10,6 +10,7 @@ from docker.errors import NotFound
 from fastapi.testclient import TestClient
 
 from api import create_app
+from api_auth import make_account
 from change_pipeline import ApplyResult, ChangePlan, VerificationResult
 from telemetry import Logs, NetworkTelemetry
 
@@ -110,7 +111,31 @@ class TelemetryTests(unittest.TestCase):
         self.pipeline.plan.return_value = ChangePlan([])
         self.pipeline.apply.return_value = ApplyResult([])
         self.pipeline.verify.return_value = VerificationResult(matches=False)
-        return TestClient(create_app(pipeline_factory=lambda *a, **kw: self.pipeline))
+        self.audit = Path(self.enterContext(tempfile.TemporaryDirectory())) / "audit.log"
+        app = create_app(
+            pipeline_factory=lambda *a, **kw: self.pipeline,
+            accounts={
+                "admin": make_account("admin", "admin", "admin-test-token"),
+                "reader": make_account("reader", "read", "reader-test-token"),
+            },
+            audit_log=str(self.audit),
+        )
+        return TestClient(app, headers={"Authorization": "Bearer admin-test-token"})
+
+    def test_telemetry_preserves_access_control(self):
+        with self.client(self.directory) as client:
+            del client.headers["Authorization"]
+            self.assertEqual(client.get("/health").status_code, 200)
+            self.assertEqual(client.post("/plans").status_code, 401)
+            client.headers["Authorization"] = "Bearer reader-test-token"
+            self.assertEqual(client.get("/verification").status_code, 200)
+            self.assertEqual(client.post("/plans").status_code, 403)
+            self.assertEqual(client.get("/audit").status_code, 403)
+        self.pipeline.plan.assert_not_called()
+        rows = self.rows("api")
+        self.assertEqual([row["status"] for row in rows], [200, 401, 200, 403, 403])
+        self.assertNotIn("reader-test-token", str(rows))
+        self.assertNotIn("reader-test-token", self.audit.read_text())
 
     def test_requests_are_sanitized_and_apply_drift_is_distinct(self):
         with self.client(self.directory) as client:
@@ -121,6 +146,9 @@ class TelemetryTests(unittest.TestCase):
             self.assertEqual(client.get("/verification").status_code, 200)
         self.pipeline.network.shutdown.assert_called_once()
         rows = self.rows("api")
+        audit = [json.loads(line) for line in self.audit.read_text().splitlines()]
+        self.assertEqual(audit[2]["detail"], {"approved": True, "applied": 0, "verified": False})
+        self.assertNotIn("admin-test-token", str(rows))
         self.assertNotIn("sensitive", str(rows))
         self.assertNotIn(plan, str(rows))
         self.assertEqual([s.get("outcome") for s in rows], [None, "rejected", "drift", None])

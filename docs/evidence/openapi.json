@@ -12,6 +12,7 @@
           "service"
         ],
         "summary": "Check API service health",
+        "description": "**Required role:** No token needed.",
         "operationId": "health_health_get",
         "responses": {
           "200": {
@@ -22,7 +23,110 @@
               }
             }
           }
-        }
+        },
+        "x-required-roles": []
+      }
+    },
+    "/auth/whoami": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Show the token's account, role, and the endpoints it can use",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "whoami_auth_whoami_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhoAmIResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/audit": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Read the newest audit log entries (admin only)",
+        "description": "**Required role:** Admin only.",
+        "operationId": "read_audit_audit_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Read Audit Audit Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "admin"
+        ]
       }
     },
     "/plans": {
@@ -31,7 +135,13 @@
           "change pipeline"
         ],
         "summary": "Create a plan from validated intent and observed state",
+        "description": "**Required role:** Admin only.",
         "operationId": "create_plan_plans_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "intent_id",
@@ -61,6 +171,12 @@
               }
             }
           },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -71,7 +187,10 @@
               }
             }
           }
-        }
+        },
+        "x-required-roles": [
+          "admin"
+        ]
       }
     },
     "/intents": {
@@ -80,6 +199,7 @@
           "intent"
         ],
         "summary": "List saved intent versions",
+        "description": "**Required role:** Admin or reader.",
         "operationId": "list_intents_intents_get",
         "responses": {
           "200": {
@@ -95,14 +215,30 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
       },
       "post": {
         "tags": [
           "intent"
         ],
         "summary": "Validate and save a new intent version",
+        "description": "**Required role:** Admin only.",
         "operationId": "create_intent_intents_post",
         "requestBody": {
           "content": {
@@ -125,6 +261,12 @@
               }
             }
           },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -135,7 +277,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin"
+        ]
       }
     },
     "/acls": {
@@ -144,6 +294,7 @@
           "intent"
         ],
         "summary": "Add an ACL and create a plan for the resulting intent",
+        "description": "**Required role:** Admin only.",
         "operationId": "add_acl_acls_post",
         "requestBody": {
           "content": {
@@ -166,6 +317,12 @@
               }
             }
           },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -176,7 +333,15 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin"
+        ]
       }
     },
     "/acls/{name}": {
@@ -185,7 +350,13 @@
           "intent"
         ],
         "summary": "Delete an ACL and create a plan for the resulting intent",
+        "description": "**Required role:** Admin only.",
         "operationId": "delete_acl_acls__name__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "name",
@@ -208,6 +379,12 @@
               }
             }
           },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -218,7 +395,10 @@
               }
             }
           }
-        }
+        },
+        "x-required-roles": [
+          "admin"
+        ]
       }
     },
     "/plans/{plan_id}": {
@@ -227,7 +407,13 @@
           "change pipeline"
         ],
         "summary": "Retrieve a previously generated plan",
+        "description": "**Required role:** Admin or reader.",
         "operationId": "get_plan_plans__plan_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "plan_id",
@@ -250,6 +436,12 @@
               }
             }
           },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
           "404": {
             "description": "Plan was not found"
           },
@@ -263,7 +455,11 @@
               }
             }
           }
-        }
+        },
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
       }
     },
     "/plans/{plan_id}/apply": {
@@ -272,7 +468,13 @@
           "change pipeline"
         ],
         "summary": "Apply a plan only when explicitly approved",
+        "description": "**Required role:** Admin only.",
         "operationId": "apply_plan_plans__plan_id__apply_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "plan_id",
@@ -305,8 +507,11 @@
               }
             }
           },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
           "403": {
-            "description": "Plan was not approved"
+            "description": "Plan was not approved, or the role cannot apply"
           },
           "404": {
             "description": "Plan was not found or was already applied"
@@ -324,7 +529,10 @@
               }
             }
           }
-        }
+        },
+        "x-required-roles": [
+          "admin"
+        ]
       }
     },
     "/verification": {
@@ -333,6 +541,7 @@
           "change pipeline"
         ],
         "summary": "Compare current runtime state with intent",
+        "description": "**Required role:** Admin or reader.",
         "operationId": "verify_verification_get",
         "responses": {
           "200": {
@@ -344,8 +553,23 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
       }
     }
   },
@@ -476,6 +700,37 @@
           "after"
         ],
         "title": "ChangeResponse"
+      },
+      "EndpointPermission": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "required_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Required Roles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "method",
+          "path",
+          "summary",
+          "required_roles"
+        ],
+        "title": "EndpointPermission"
       },
       "HTTPValidationError": {
         "properties": {
@@ -646,6 +901,47 @@
           "differences"
         ],
         "title": "VerificationResponse"
+      },
+      "WhoAmIResponse": {
+        "properties": {
+          "account": {
+            "type": "string",
+            "title": "Account"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "allowed": {
+            "items": {
+              "$ref": "#/components/schemas/EndpointPermission"
+            },
+            "type": "array",
+            "title": "Allowed"
+          },
+          "denied": {
+            "items": {
+              "$ref": "#/components/schemas/EndpointPermission"
+            },
+            "type": "array",
+            "title": "Denied"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account",
+          "role",
+          "allowed",
+          "denied"
+        ],
+        "title": "WhoAmIResponse"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "description": "API token for the admin or reader account",
+        "scheme": "bearer"
       }
     }
   }
