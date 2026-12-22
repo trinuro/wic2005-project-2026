@@ -177,5 +177,3 @@ sudo docker run --rm --network none teras-local-tests python -m unittest discove
 ```
 
 For a source checkout outside Compose, the original `python api.py` command keeps telemetry off. To enable it, set `TERAS_LOG_DIR` to a writable directory before starting Python. Alloy needs read access to that same directory if running separately.
-
-[中文部署说明](docker-telemetry-zh.md)
