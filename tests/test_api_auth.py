@@ -28,9 +28,26 @@ WRITE_ENDPOINTS = [
     ("post", "/intents", {"intent": {}}),
     ("post", "/acls", {"name": "a", "src": "PC1", "dst": "PC2", "action": "block"}),
     ("delete", "/acls/a", None),
+    ("delete", "/tenants/tenant/hosts/PC1", None),
     ("get", "/audit", None),
 ]
-READ_ENDPOINTS = ["/auth/whoami", "/intents", "/verification"]
+READ_ENDPOINTS = [
+    "/auth/whoami",
+    "/intents",
+    "/verification",
+    "/config",
+    "/config/underlay",
+    "/config/devices",
+    "/config/devices/S1",
+    "/config/devices/S1/interfaces",
+    "/config/devices/S1/endpoints",
+    "/config/tenants",
+    "/config/tenants/tenant",
+    "/config/tenants/tenant/hosts",
+    "/config/tenants/tenant/hosts/PC1",
+    "/config/connections",
+    "/config/acls",
+]
 
 
 def accounts():
@@ -55,6 +72,21 @@ class AuthEndpointTests(unittest.TestCase):
         self.pipeline.plan.return_value = ChangePlan([change])
         self.pipeline.apply.return_value = ApplyResult([change])
         self.pipeline.verify.return_value = VerificationResult(matches=True)
+        self.pipeline.network.export_running_config.return_value = {
+            "teras:underlay": {
+                "devices": [
+                    {
+                        "name": "S1",
+                        "interfaces": [{"name": "v0-S1"}],
+                    }
+                ]
+            },
+            "teras:tenants": [
+                {"name": "tenant", "hosts": [{"name": "PC1"}]}
+            ],
+            "teras:connections": {},
+            "teras:acls": [],
+        }
 
         context = TestClient(
             create_app(
@@ -112,6 +144,18 @@ class AuthEndpointTests(unittest.TestCase):
                 ("GET", "/intents"),
                 ("GET", "/plans/{plan_id}"),
                 ("GET", "/verification"),
+                ("GET", "/config"),
+                ("GET", "/config/underlay"),
+                ("GET", "/config/devices"),
+                ("GET", "/config/devices/{device}"),
+                ("GET", "/config/devices/{device}/interfaces"),
+                ("GET", "/config/devices/{device}/endpoints"),
+                ("GET", "/config/tenants"),
+                ("GET", "/config/tenants/{tenant}"),
+                ("GET", "/config/tenants/{tenant}/hosts"),
+                ("GET", "/config/tenants/{tenant}/hosts/{host}"),
+                ("GET", "/config/connections"),
+                ("GET", "/config/acls"),
             },
         )
         self.assertEqual(
@@ -122,6 +166,7 @@ class AuthEndpointTests(unittest.TestCase):
                 ("POST", "/intents"),
                 ("POST", "/acls"),
                 ("DELETE", "/acls/{name}"),
+                ("DELETE", "/tenants/{tenant}/hosts/{host}"),
                 ("GET", "/audit"),
             },
         )

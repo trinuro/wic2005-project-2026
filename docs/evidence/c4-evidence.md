@@ -12,7 +12,7 @@ The merged implementation was verified with:
 
 ```text
 .env/bin/python -m unittest discover -s tests -v
-Ran 64 tests
+Ran 141 tests
 
 OK
 ```
@@ -27,7 +27,8 @@ The updated intent was also validated:
 The tests cover intent validation, deterministic plans, approval, stale-plan
 rejection, API behavior, OpenFlow policy snapshots, intent versioning, direct
 ACL changes, topology rebuild selection, static backend selection, runtime
-observation, and standardized OpenFlow running-config YAML. The generated
+observation, host removal, read-only running-config endpoints, API-token roles,
+audit logging, and standardized OpenFlow running-config YAML. The generated
 OpenAPI snapshot is checked against the live FastAPI schema.
 
 ## C4 REST API run
@@ -71,6 +72,72 @@ The OpenFlow API also supports:
 
 The original intent remains unchanged; generated files are stored under
 `config/intents/`.
+
+### Authentication and read-only config
+
+The API was verified with two API tokens:
+
+- `admin` can create intents, create/apply plans, add/delete ACLs, remove
+  hosts, and read audit entries;
+- `read` can use GET endpoints only.
+
+`GET /health` was reached without a token and returned `200`. A GET to
+`/config/devices` without a token returned `401`. A reader token could list
+devices, tenant hosts, and device interfaces.
+
+The read-only endpoint set includes:
+
+```text
+GET /config
+GET /config/underlay
+GET /config/devices
+GET /config/devices/{device}
+GET /config/devices/{device}/interfaces
+GET /config/devices/{device}/endpoints
+GET /config/tenants
+GET /config/tenants/{tenant}
+GET /config/tenants/{tenant}/hosts
+GET /config/tenants/{tenant}/hosts/{host}
+GET /config/connections
+GET /config/acls
+```
+
+### Host removal and idempotency
+
+A live host-removal sequence was tested with the network already built:
+
+```text
+DELETE /tenants/csnet/hosts/csnet-PC1
+changed: true
+plan: 1 change
+
+POST /plans/<host-removal-plan>/apply
+applied: 1
+verification.matches: true
+
+DELETE /tenants/csnet/hosts/csnet-PC1
+changed: false
+plan: no changes, 0 changes
+
+POST /plans/<no-change-plan>/apply
+applied: 0
+verification.matches: true
+```
+
+The host-removal plan rebuilt the OpenFlow topology without the removed host.
+The repeated removal returned a no-change plan, and applying that plan made zero
+network changes while verification still matched.
+
+The same idempotency rule was tested for ACLs:
+
+- adding the same ACL name/details twice returned `changed: false` on the second
+  request and a no-change plan;
+- deleting a missing ACL returned `changed: false`;
+- adding the same name with different details returned `409`.
+
+Submitting an identical complete intent to `POST /intents` twice returned the
+same `intent_id`, with `changed: false` on the second request and no second
+file created.
 
 ## OpenFlow C4 API run
 
