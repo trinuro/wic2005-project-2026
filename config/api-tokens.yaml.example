@@ -1,0 +1,20 @@
+# API accounts for api.py. Do not commit the real file (config/api-tokens.yaml).
+#
+# Create the real file, with fresh random tokens, by running:
+#   python api.py --create-tokens
+#
+# Only the SHA-256 hash of each token is stored here. Clients send the token as
+#   Authorization: Bearer <token>
+#
+# Roles:
+#   admin - every endpoint, including plan / apply / intents / ACLs and /audit
+#   read  - GET endpoints only (intents, plans, verification, /auth/whoami)
+#
+# To hash a token by hand: printf '%s' "$TOKEN" | sha256sum
+accounts:
+  admin:
+    role: admin
+    token_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  reader:
+    role: read
+    token_sha256: "1111111111111111111111111111111111111111111111111111111111111111"
