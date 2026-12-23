@@ -14,10 +14,11 @@ from uuid import uuid4
 
 import uvicorn
 import yaml
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
 from change_pipeline import (
+    ApplyResult,
     Change,
     ChangePipeline,
     ChangePlan,
@@ -86,6 +87,7 @@ class IntentResponse(BaseModel):
     intent_id: str
     path: str
     intent: dict[str, Any]
+    changed: bool = False
 
 
 class ACLRequest(BaseModel):
@@ -96,6 +98,13 @@ class ACLRequest(BaseModel):
 
 
 class ACLChangeResponse(BaseModel):
+    changed: bool
+    intent: IntentResponse
+    plan: PlanResponse
+
+
+class HostChangeResponse(BaseModel):
+    changed: bool
     intent: IntentResponse
     plan: PlanResponse
 
@@ -217,6 +226,18 @@ def create_app(
             partial(function, *args),
         )
 
+    async def read_running_config(request: Request) -> dict[str, Any]:
+        return await run_network_operation(
+            request.app,
+            request.app.state.pipeline.network.export_running_config,
+        )
+
+    def named_item(items: list[dict[str, Any]], name: str, label: str) -> dict:
+        for item in items:
+            if item.get("name") == name:
+                return item
+        raise HTTPException(status_code=404, detail=f"{label} not found")
+
     def validate_intent(intent: dict[str, Any]) -> dict[str, Any]:
         from tempfile import NamedTemporaryFile
 
@@ -275,6 +296,11 @@ def create_app(
             no_changes=not plan.changes,
             changes=[_change_response(change) for change in plan.changes],
         )
+
+    def no_change_plan(request: Request) -> PlanResponse:
+        plan_id = str(uuid4())
+        request.app.state.plans[plan_id] = StoredPlan(plan=ChangePlan())
+        return PlanResponse(plan_id=plan_id, no_changes=True, changes=[])
 
     app = FastAPI(
         title="Teras Hub Network Change API",
@@ -355,17 +381,39 @@ def create_app(
         tags=["intent"],
         summary="Validate and save a new intent version",
         dependencies=admin_only,
-        responses=auth_errors,
+        responses={
+            200: {"description": "The identical intent already exists; no change"},
+            **auth_errors,
+        },
     )
-    async def create_intent(payload: IntentRequest, request: Request):
+    async def create_intent(
+        payload: IntentRequest,
+        request: Request,
+        response: Response,
+    ):
         intent = validate_intent(payload.intent)
+        for intent_id, version in request.app.state.intent_versions.items():
+            if version["intent"] == intent:
+                add_audit_detail(request, intent_id=intent_id, changed=False)
+                response.status_code = status.HTTP_200_OK
+                return IntentResponse(
+                    intent_id=intent_id,
+                    path=version["path"],
+                    intent=version["intent"],
+                    changed=False,
+                )
         intent_id, path = persist_intent(intent)
         request.app.state.intent_versions[intent_id] = {
             "path": path,
             "intent": intent,
         }
-        add_audit_detail(request, intent_id=intent_id)
-        return IntentResponse(intent_id=intent_id, path=path, intent=intent)
+        add_audit_detail(request, intent_id=intent_id, changed=True)
+        return IntentResponse(
+            intent_id=intent_id,
+            path=path,
+            intent=intent,
+            changed=True,
+        )
 
     @app.get(
         "/intents",
@@ -385,6 +433,167 @@ def create_app(
             for intent_id, version in request.app.state.intent_versions.items()
         ]
 
+    @app.get(
+        "/config",
+        response_model=dict[str, Any],
+        tags=["running config"],
+        summary="Read the complete running configuration",
+        dependencies=read_only,
+        responses=auth_errors,
+    )
+    async def running_config(request: Request):
+        return await read_running_config(request)
+
+    @app.get(
+        "/config/underlay",
+        response_model=dict[str, Any],
+        tags=["running config"],
+        summary="Read underlay configuration",
+        dependencies=read_only,
+        responses=auth_errors,
+    )
+    async def underlay_config(request: Request):
+        config = await read_running_config(request)
+        return config.get("teras:underlay", {})
+
+    @app.get(
+        "/config/devices",
+        response_model=list[dict[str, Any]],
+        tags=["running config"],
+        summary="List all devices",
+        dependencies=read_only,
+        responses=auth_errors,
+    )
+    async def list_devices(request: Request):
+        config = await read_running_config(request)
+        return config.get("teras:underlay", {}).get("devices", [])
+
+    @app.get(
+        "/config/devices/{device}",
+        response_model=dict[str, Any],
+        tags=["running config"],
+        summary="Read one device",
+        dependencies=read_only,
+        responses={**auth_errors, 404: {"description": "Device not found"}},
+    )
+    async def get_device(device: str, request: Request):
+        config = await read_running_config(request)
+        return named_item(
+            config.get("teras:underlay", {}).get("devices", []),
+            device,
+            "Device",
+        )
+
+    @app.get(
+        "/config/devices/{device}/interfaces",
+        response_model=list[dict[str, Any]],
+        tags=["running config"],
+        summary="List interfaces on one device",
+        dependencies=read_only,
+        responses={**auth_errors, 404: {"description": "Device not found"}},
+    )
+    async def get_device_interfaces(device: str, request: Request):
+        config = await read_running_config(request)
+        device_config = named_item(
+            config.get("teras:underlay", {}).get("devices", []),
+            device,
+            "Device",
+        )
+        return device_config.get("interfaces", [])
+
+    @app.get(
+        "/config/devices/{device}/endpoints",
+        response_model=list[dict[str, Any]],
+        tags=["running config"],
+        summary="List endpoints on one device",
+        dependencies=read_only,
+        responses={**auth_errors, 404: {"description": "Device not found"}},
+    )
+    async def get_device_endpoints(device: str, request: Request):
+        return await get_device_interfaces(device, request)
+
+    @app.get(
+        "/config/tenants",
+        response_model=list[dict[str, Any]],
+        tags=["running config"],
+        summary="List all tenants",
+        dependencies=read_only,
+        responses=auth_errors,
+    )
+    async def list_tenants(request: Request):
+        config = await read_running_config(request)
+        return config.get("teras:tenants", [])
+
+    @app.get(
+        "/config/tenants/{tenant}",
+        response_model=dict[str, Any],
+        tags=["running config"],
+        summary="Read one tenant",
+        dependencies=read_only,
+        responses={**auth_errors, 404: {"description": "Tenant not found"}},
+    )
+    async def get_tenant(tenant: str, request: Request):
+        config = await read_running_config(request)
+        return named_item(config.get("teras:tenants", []), tenant, "Tenant")
+
+    @app.get(
+        "/config/tenants/{tenant}/hosts",
+        response_model=list[dict[str, Any]],
+        tags=["running config"],
+        summary="List hosts in one tenant",
+        dependencies=read_only,
+        responses={**auth_errors, 404: {"description": "Tenant not found"}},
+    )
+    async def list_tenant_hosts(tenant: str, request: Request):
+        config = await read_running_config(request)
+        tenant_config = named_item(
+            config.get("teras:tenants", []),
+            tenant,
+            "Tenant",
+        )
+        return tenant_config.get("hosts", [])
+
+    @app.get(
+        "/config/tenants/{tenant}/hosts/{host}",
+        response_model=dict[str, Any],
+        tags=["running config"],
+        summary="Read one host in one tenant",
+        dependencies=read_only,
+        responses={**auth_errors, 404: {"description": "Host not found"}},
+    )
+    async def get_tenant_host(tenant: str, host: str, request: Request):
+        config = await read_running_config(request)
+        tenant_config = named_item(
+            config.get("teras:tenants", []),
+            tenant,
+            "Tenant",
+        )
+        return named_item(tenant_config.get("hosts", []), host, "Host")
+
+    @app.get(
+        "/config/connections",
+        response_model=dict[str, Any],
+        tags=["running config"],
+        summary="Read all connections",
+        dependencies=read_only,
+        responses=auth_errors,
+    )
+    async def connections_config(request: Request):
+        config = await read_running_config(request)
+        return config.get("teras:connections", {})
+
+    @app.get(
+        "/config/acls",
+        response_model=list[dict[str, Any]],
+        tags=["running config"],
+        summary="List all ACLs",
+        dependencies=read_only,
+        responses=auth_errors,
+    )
+    async def acls_config(request: Request):
+        config = await read_running_config(request)
+        return config.get("teras:acls", [])
+
     @app.post(
         "/acls",
         response_model=ACLChangeResponse,
@@ -392,16 +601,44 @@ def create_app(
         tags=["intent"],
         summary="Add an ACL and create a plan for the resulting intent",
         dependencies=admin_only,
-        responses=auth_errors,
+        responses={
+            200: {"description": "The identical ACL already exists; no change"},
+            409: {"description": "The ACL name exists with different details"},
+            **auth_errors,
+        },
     )
-    async def add_acl(payload: ACLRequest, request: Request):
+    async def add_acl(
+        payload: ACLRequest,
+        request: Request,
+        response: Response,
+    ):
         add_audit_detail(request, acl=payload.name, src=payload.src, dst=payload.dst)
         async with request.app.state.pipeline_lock:
             active = request.app.state.active_intent_id
             intent = deepcopy(request.app.state.intent_versions[active]["intent"])
             acls = intent.setdefault("teras:acls", [])
-            if any(acl["name"] == payload.name for acl in acls):
-                raise HTTPException(status_code=409, detail="ACL name already exists")
+            existing = next(
+                (acl for acl in acls if acl["name"] == payload.name),
+                None,
+            )
+            requested = payload.model_dump()
+            if existing is not None:
+                if all(existing.get(key) == value for key, value in requested.items()):
+                    add_audit_detail(request, changed=False)
+                    response.status_code = status.HTTP_200_OK
+                    return ACLChangeResponse(
+                        changed=False,
+                        intent=IntentResponse(
+                            intent_id=active,
+                            path=request.app.state.intent_versions[active]["path"],
+                            intent=intent,
+                        ),
+                        plan=no_change_plan(request),
+                    )
+                raise HTTPException(
+                    status_code=409,
+                    detail="ACL name already exists with different details",
+                )
             acls.append(payload.model_dump())
             intent = validate_intent(intent)
             intent_id, path = persist_intent(intent)
@@ -413,6 +650,7 @@ def create_app(
             plan = await create_plan_response(request, None)
             add_audit_detail(request, intent_id=intent_id, plan_id=plan.plan_id)
             return ACLChangeResponse(
+                changed=True,
                 intent=IntentResponse(
                     intent_id=intent_id,
                     path=path,
@@ -436,7 +674,16 @@ def create_app(
             acls = intent.setdefault("teras:acls", [])
             remaining = [acl for acl in acls if acl["name"] != name]
             if len(remaining) == len(acls):
-                raise HTTPException(status_code=404, detail="ACL not found")
+                add_audit_detail(request, changed=False)
+                return ACLChangeResponse(
+                    changed=False,
+                    intent=IntentResponse(
+                        intent_id=active,
+                        path=request.app.state.intent_versions[active]["path"],
+                        intent=intent,
+                    ),
+                    plan=no_change_plan(request),
+                )
             intent["teras:acls"] = remaining
             intent = validate_intent(intent)
             intent_id, path = persist_intent(intent)
@@ -448,6 +695,89 @@ def create_app(
             plan = await create_plan_response(request, None)
             add_audit_detail(request, intent_id=intent_id, plan_id=plan.plan_id)
             return ACLChangeResponse(
+                changed=True,
+                intent=IntentResponse(
+                    intent_id=intent_id,
+                    path=path,
+                    intent=intent,
+                ),
+                plan=plan,
+            )
+
+    @app.delete(
+        "/tenants/{tenant}/hosts/{host}",
+        response_model=HostChangeResponse,
+        tags=["intent"],
+        summary="Remove a host from a tenant and create a plan",
+        dependencies=admin_only,
+        responses=auth_errors,
+    )
+    async def delete_host(tenant: str, host: str, request: Request):
+        add_audit_detail(request, tenant=tenant, host=host)
+        async with request.app.state.pipeline_lock:
+            active = request.app.state.active_intent_id
+            version = request.app.state.intent_versions[active]
+            intent = deepcopy(version["intent"])
+            tenant_config = next(
+                (
+                    item
+                    for item in intent.get("teras:tenants", [])
+                    if item["name"] == tenant
+                ),
+                None,
+            )
+            if tenant_config is None:
+                raise HTTPException(status_code=404, detail="Tenant not found")
+
+            hosts = tenant_config.setdefault("hosts", [])
+            if not any(item["name"] == host for item in hosts):
+                add_audit_detail(request, changed=False)
+                return HostChangeResponse(
+                    changed=False,
+                    intent=IntentResponse(
+                        intent_id=active,
+                        path=version["path"],
+                        intent=intent,
+                    ),
+                    plan=no_change_plan(request),
+                )
+
+            tenant_config["hosts"] = [
+                item for item in hosts if item["name"] != host
+            ]
+            connections = intent.setdefault("teras:connections", {})
+            connections["host-to-switch"] = [
+                item
+                for item in connections.get("host-to-switch", [])
+                if host not in (item.get("src"), item.get("dst"))
+            ]
+            acls = intent.get("teras:acls", [])
+            remaining_acls = [
+                item
+                for item in acls
+                if host not in (item.get("src"), item.get("dst"))
+            ]
+            if remaining_acls:
+                intent["teras:acls"] = remaining_acls
+            else:
+                intent.pop("teras:acls", None)
+
+            intent = validate_intent(intent)
+            intent_id, path = persist_intent(intent)
+            request.app.state.intent_versions[intent_id] = {
+                "path": path,
+                "intent": intent,
+            }
+            await activate_intent(request, intent_id)
+            plan = await create_plan_response(request, None)
+            add_audit_detail(
+                request,
+                changed=True,
+                intent_id=intent_id,
+                plan_id=plan.plan_id,
+            )
+            return HostChangeResponse(
+                changed=True,
                 intent=IntentResponse(
                     intent_id=intent_id,
                     path=path,
@@ -497,12 +827,15 @@ def create_app(
             if not approval.approved:
                 raise HTTPException(status_code=403, detail="Plan was not approved")
             try:
-                result = await run_network_operation(
-                    request.app,
-                    request.app.state.pipeline.apply,
-                    stored.plan,
-                    True,
-                )
+                if stored.plan.changes:
+                    result = await run_network_operation(
+                        request.app,
+                        request.app.state.pipeline.apply,
+                        stored.plan,
+                        True,
+                    )
+                else:
+                    result = ApplyResult()
             except StalePlanError as exc:
                 del request.app.state.plans[plan_id]
                 raise HTTPException(status_code=409, detail=str(exc)) from exc

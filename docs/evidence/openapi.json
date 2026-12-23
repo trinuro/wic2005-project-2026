@@ -261,6 +261,9 @@
               }
             }
           },
+          "200": {
+            "description": "The identical intent already exists; no change"
+          },
           "401": {
             "description": "Missing or invalid API token"
           },
@@ -285,6 +288,645 @@
         ],
         "x-required-roles": [
           "admin"
+        ]
+      }
+    },
+    "/config": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "Read the complete running configuration",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "running_config_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Running Config Config Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/config/underlay": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "Read underlay configuration",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "underlay_config_config_underlay_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Underlay Config Config Underlay Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/config/devices": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "List all devices",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "list_devices_config_devices_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Devices Config Devices Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/config/devices/{device}": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "Read one device",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "get_device_config_devices__device__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "device",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Device"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Device Config Devices  Device  Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
+          "404": {
+            "description": "Device not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/config/devices/{device}/interfaces": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "List interfaces on one device",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "get_device_interfaces_config_devices__device__interfaces_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "device",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Device"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Get Device Interfaces Config Devices  Device  Interfaces Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
+          "404": {
+            "description": "Device not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/config/devices/{device}/endpoints": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "List endpoints on one device",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "get_device_endpoints_config_devices__device__endpoints_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "device",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Device"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Get Device Endpoints Config Devices  Device  Endpoints Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
+          "404": {
+            "description": "Device not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/config/tenants": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "List all tenants",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "list_tenants_config_tenants_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Tenants Config Tenants Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/config/tenants/{tenant}": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "Read one tenant",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "get_tenant_config_tenants__tenant__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Tenant Config Tenants  Tenant  Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
+          "404": {
+            "description": "Tenant not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/config/tenants/{tenant}/hosts": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "List hosts in one tenant",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "list_tenant_hosts_config_tenants__tenant__hosts_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Tenant Hosts Config Tenants  Tenant  Hosts Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
+          "404": {
+            "description": "Tenant not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/config/tenants/{tenant}/hosts/{host}": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "Read one host in one tenant",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "get_tenant_host_config_tenants__tenant__hosts__host__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant"
+            }
+          },
+          {
+            "name": "host",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Host"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Tenant Host Config Tenants  Tenant  Hosts  Host  Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
+          "404": {
+            "description": "Host not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/config/connections": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "Read all connections",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "connections_config_config_connections_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Connections Config Config Connections Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/config/acls": {
+      "get": {
+        "tags": [
+          "running config"
+        ],
+        "summary": "List all ACLs",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "acls_config_config_acls_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Acls Config Config Acls Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin",
+          "read"
         ]
       }
     },
@@ -316,6 +958,12 @@
                 }
               }
             }
+          },
+          "200": {
+            "description": "The identical ACL already exists; no change"
+          },
+          "409": {
+            "description": "The ACL name exists with different details"
           },
           "401": {
             "description": "Missing or invalid API token"
@@ -375,6 +1023,72 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ACLChangeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "admin"
+        ]
+      }
+    },
+    "/tenants/{tenant}/hosts/{host}": {
+      "delete": {
+        "tags": [
+          "intent"
+        ],
+        "summary": "Remove a host from a tenant and create a plan",
+        "description": "**Required role:** Admin only.",
+        "operationId": "delete_host_tenants__tenant__hosts__host__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant"
+            }
+          },
+          {
+            "name": "host",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Host"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostChangeResponse"
                 }
               }
             }
@@ -577,6 +1291,10 @@
     "schemas": {
       "ACLChangeResponse": {
         "properties": {
+          "changed": {
+            "type": "boolean",
+            "title": "Changed"
+          },
           "intent": {
             "$ref": "#/components/schemas/IntentResponse"
           },
@@ -586,6 +1304,7 @@
         },
         "type": "object",
         "required": [
+          "changed",
           "intent",
           "plan"
         ],
@@ -745,6 +1464,27 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HostChangeResponse": {
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "title": "Changed"
+          },
+          "intent": {
+            "$ref": "#/components/schemas/IntentResponse"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/PlanResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changed",
+          "intent",
+          "plan"
+        ],
+        "title": "HostChangeResponse"
+      },
       "IntentRequest": {
         "properties": {
           "intent": {
@@ -773,6 +1513,11 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Intent"
+          },
+          "changed": {
+            "type": "boolean",
+            "title": "Changed",
+            "default": false
           }
         },
         "type": "object",
