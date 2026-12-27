@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import json
 import socket
+import threading
 import traceback
 import re
 from copy import deepcopy
@@ -10,9 +11,11 @@ import docker
 import pyroute2
 
 import flood_guard
+from config_verification import validate_switch_topology
 from network import Network
 from openflow import (
     ONOSController,
+    OpenFlowLinkMonitor,
     attach_port_to_ovs,
     configure_ovs_bridge,
     detach_port_from_ovs,
@@ -61,6 +64,8 @@ class OpenFlowNetwork(Network):
         self._openflow_build_started = False
         self._runtime_acls: list[dict] = []
         self._intent_config = deepcopy(self.config)
+        self._flow_lock = threading.Lock()
+        self._link_monitor: OpenFlowLinkMonitor | None = None
 
     def build_static(self, ipv4_underlay: bool = True, *, acl_mode: str | None = None) -> bool:
         raise RuntimeError(
@@ -68,21 +73,8 @@ class OpenFlowNetwork(Network):
         )
 
     def _validate_switch_connectivity(self, devices: list[dict], switch_to_switch: list[list[str]]) -> None:
-        """Verify the safe assumption: every switch has at least 1 link to another switch."""
-        if len(devices) <= 1:
-            return
-        degree = {d["name"]: 0 for d in devices}
-        for src, dst in switch_to_switch:
-            if src == dst or src not in degree or dst not in degree:
-                raise ValueError(f"Invalid switch-to-switch link: {src!r} <-> {dst!r}")
-            degree[src] += 1
-            degree[dst] += 1
-
-        isolated = [sw for sw, deg in degree.items() if deg < 1]
-        if isolated:
-            raise ValueError(
-                f"Every switch must have at least 1 link to another switch. Isolated: {isolated}"
-            )
+        """Verify >= 3 switches, degree >= 2 per switch, and 2-edge-connectivity."""
+        validate_switch_topology(devices, switch_to_switch)
 
     '''def setup(self):
         """Start Alpine+OVS switch containers (on mgmt net) and Alpine hosts (net=none)."""
@@ -779,10 +771,18 @@ class OpenFlowNetwork(Network):
             # C6: nftables on each host's link blocks floods, not OpenFlow rules.
             self.flood_guard = flood_guard.install(config, self.client, "openflow")
 
-            self.controller.sync_flows(config, self.switch_to_dpid)
+            with self._flow_lock:
+                self.controller.sync_flows(config, self.switch_to_dpid)
             self._runtime_acls = [
                 dict(acl) for acl in config.get("teras:acls", [])
             ]
+            self._link_monitor = OpenFlowLinkMonitor(
+                self.controller,
+                config,
+                self.switch_to_dpid,
+                lock=self._flow_lock,
+            )
+            self._link_monitor.start()
             self.dump_running_config()
             return True
         except Exception as exc:
@@ -793,7 +793,8 @@ class OpenFlowNetwork(Network):
         """Recompute and reinstall OpenFlow rules after runtime config/ACL updates."""
         if not self._openflow_build_started:
             raise RuntimeError("OpenFlowNetwork has not been built.")
-        count = self.controller.sync_flows(self.config, self.switch_to_dpid)
+        with self._flow_lock:
+            count = self.controller.sync_flows(self.config, self.switch_to_dpid)
         self._runtime_acls = [
             dict(acl) for acl in self.config.get("teras:acls", [])
         ]
@@ -818,6 +819,9 @@ class OpenFlowNetwork(Network):
         super()._delete_resource(resource, specification)
 
     def shutdown(self):
+        if getattr(self, "_link_monitor", None) is not None:
+            self._link_monitor.stop()
+            self._link_monitor = None
         try:
             super().shutdown()
         finally:

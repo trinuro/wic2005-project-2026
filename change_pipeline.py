@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import ipaddress
 import json
+from collections import deque
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from config_verification import validate_switch_topology
 from network import Network, read_config
 
 
@@ -62,6 +64,7 @@ def build_desired_state(intent: dict[str, Any]) -> NetworkSnapshot:
     devices = underlay["devices"]
     tenants = intent["teras:tenants"]
     connections = intent["teras:connections"]
+    validate_switch_topology(devices, connections["switch-to-switch"])
     switches = [device["name"] for device in devices]
 
     for device in devices:
@@ -201,6 +204,18 @@ def build_desired_state(intent: dict[str, Any]) -> NetworkSnapshot:
             )
             if primary is None:
                 continue
+            backup_link = _find_backup_link(switch, destination, link_interfaces)
+            backup_routes = (
+                [
+                    {
+                        "interface": backup_link["name"],
+                        "gateway_ipv4": backup_link["gateway_ipv4"].split("/")[0],
+                        "gateway_ipv6": backup_link["gateway_ipv6"].split("/")[0],
+                    }
+                ]
+                if backup_link is not None
+                else []
+            )
             resources[
                 _named_resource(
                     "route", switch, dummy_addresses[destination][0].split("/")[0]
@@ -212,12 +227,33 @@ def build_desired_state(intent: dict[str, Any]) -> NetworkSnapshot:
                 "gateway_ipv4": primary["gateway_ipv4"].split("/")[0],
                 "gateway_ipv6": primary["gateway_ipv6"].split("/")[0],
                 "interface": primary["name"],
-                "backup_interfaces": [
-                    link["name"] for link in neighbors if link is not primary
-                ][:1],
+                "backup_routes": backup_routes,
             }
 
     return NetworkSnapshot(resources=resources)
+
+
+def _find_backup_link(
+    src_switch: str,
+    dst_switch: str,
+    link_interfaces: dict[str, list[dict[str, str]]],
+) -> dict[str, str] | None:
+    """Find the first-hop neighbor link from src_switch to dst_switch avoiding the direct edge."""
+    queue: deque[tuple[str, dict[str, str] | None]] = deque([(src_switch, None)])
+    visited = {src_switch}
+    while queue:
+        curr, first_link = queue.popleft()
+        for link in link_interfaces.get(curr, []):
+            nxt = link["peer"]
+            if curr == src_switch and nxt == dst_switch:
+                continue
+            hop = first_link or link
+            if nxt == dst_switch:
+                return hop
+            if nxt not in visited:
+                visited.add(nxt)
+                queue.append((nxt, hop))
+    return None
 
 
 def create_plan(desired: NetworkSnapshot, actual: NetworkSnapshot) -> ChangePlan:
@@ -312,9 +348,11 @@ def _depends_on(parent: Change, resource: str, specification: dict[str, Any]) ->
             )
             if interface
         }
-        route_interfaces = {specification.get("interface")} | set(
-            specification.get("backup_interfaces", [])
-        )
+        route_interfaces = {specification.get("interface")} | {
+            backup.get("interface")
+            for backup in specification.get("backup_routes", [])
+            if backup.get("interface")
+        }
         return bool(changed_interfaces & route_interfaces)
 
     return False

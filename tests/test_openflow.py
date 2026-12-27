@@ -7,6 +7,7 @@ from unittest.mock import Mock, call, patch
 from config_verification import read_config_tmp, verify
 from openflow import (
     ONOSController,
+    OpenFlowLinkMonitor,
     disable_tx_checksum_offload,
     resolve_ovs_datapath_type,
 )
@@ -402,6 +403,132 @@ class DatapathSelectionTests(unittest.TestCase):
             [c.kwargs["datapath_type"] for c in cfg_mock.call_args_list],
             ["system", "netdev"],
         )
+
+
+class OpenFlowFailoverTests(unittest.TestCase):
+    def _sample_switch_to_dpid(self):
+        return {
+            "S1": "of:0000000000000001",
+            "S2": "of:0000000000000002",
+            "S3": "of:0000000000000003",
+        }
+
+    def test_get_live_topology_ignores_links_with_disabled_ports(self):
+        cfg = sample_openflow_config()
+        ctrl = ONOSController(Mock(), underlay_cfg=cfg["teras:underlay"])
+        switch_to_dpid = self._sample_switch_to_dpid()
+        ctrl.get_devices = Mock(
+            return_value=[{"id": dpid, "available": True} for dpid in switch_to_dpid.values()]
+        )
+        # v0-S1 on S1 is disabled (isEnabled=False), simulating deleted veth before LLDP expiry.
+        ports_by_dpid = {
+            switch_to_dpid["S1"]: [
+                {"port": "1", "isEnabled": False, "annotations": {"portName": "v0-S1"}},
+                {"port": "2", "isEnabled": True, "annotations": {"portName": "v1-S1"}},
+                {"port": "3", "isEnabled": True, "annotations": {"portName": "v3-S1"}},
+            ],
+            switch_to_dpid["S2"]: [
+                {"port": "1", "isEnabled": True, "annotations": {"portName": "v0-S2"}},
+                {"port": "2", "isEnabled": True, "annotations": {"portName": "v2-S2"}},
+                {"port": "3", "isEnabled": True, "annotations": {"portName": "v4-S2"}},
+            ],
+            switch_to_dpid["S3"]: [
+                {"port": "1", "isEnabled": True, "annotations": {"portName": "v1-S3"}},
+                {"port": "2", "isEnabled": True, "annotations": {"portName": "v2-S3"}},
+                {"port": "3", "isEnabled": True, "annotations": {"portName": "v5-S3"}},
+            ],
+        }
+        ctrl.get_device_ports = Mock(side_effect=lambda dpid: ports_by_dpid[dpid])
+        ctrl.get_links = Mock(
+            return_value=[
+                {"state": "ACTIVE", "src": {"device": switch_to_dpid["S1"], "port": "1"}, "dst": {"device": switch_to_dpid["S2"], "port": "1"}},
+                {"state": "ACTIVE", "src": {"device": switch_to_dpid["S2"], "port": "1"}, "dst": {"device": switch_to_dpid["S1"], "port": "1"}},
+                {"state": "ACTIVE", "src": {"device": switch_to_dpid["S1"], "port": "2"}, "dst": {"device": switch_to_dpid["S3"], "port": "1"}},
+                {"state": "ACTIVE", "src": {"device": switch_to_dpid["S3"], "port": "1"}, "dst": {"device": switch_to_dpid["S1"], "port": "2"}},
+                {"state": "ACTIVE", "src": {"device": switch_to_dpid["S3"], "port": "2"}, "dst": {"device": switch_to_dpid["S2"], "port": "2"}},
+                {"state": "ACTIVE", "src": {"device": switch_to_dpid["S2"], "port": "2"}, "dst": {"device": switch_to_dpid["S3"], "port": "2"}},
+            ]
+        )
+
+        port_map, link_ports = ctrl.get_live_topology(switch_to_dpid)
+
+        self.assertNotIn("v0-S1", port_map["S1"])
+        self.assertNotIn(("S1", "S2"), link_ports)
+        self.assertNotIn(("S2", "S1"), link_ports)
+        self.assertEqual(link_ports[("S1", "S3")], "2")
+        self.assertEqual(link_ports[("S3", "S2")], "2")
+
+    def test_link_monitor_resyncs_to_backup_path_when_direct_link_drops(self):
+        cfg = sample_openflow_config()
+        cfg["teras:acls"] = []
+        switch_to_dpid = self._sample_switch_to_dpid()
+        ctrl = ONOSController(Mock(), underlay_cfg=cfg["teras:underlay"])
+
+        full_ports = {
+            "S1": {"v0-S1": "1", "v1-S1": "2", "v3-S1": "3"},
+            "S2": {"v0-S2": "1", "v2-S2": "2", "v4-S2": "3"},
+            "S3": {"v1-S3": "1", "v2-S3": "2", "v5-S3": "3"},
+        }
+        full_links = {
+            ("S1", "S2"): "1", ("S2", "S1"): "1",
+            ("S1", "S3"): "2", ("S3", "S1"): "1",
+            ("S3", "S2"): "2", ("S2", "S3"): "2",
+        }
+        degraded_ports = {
+            "S1": {"v1-S1": "2", "v3-S1": "3"},
+            "S2": {"v2-S2": "2", "v4-S2": "3"},
+            "S3": {"v1-S3": "1", "v2-S3": "2", "v5-S3": "3"},
+        }
+        degraded_links = {
+            ("S1", "S3"): "2", ("S3", "S1"): "1",
+            ("S3", "S2"): "2", ("S2", "S3"): "2",
+        }
+
+        ctrl.get_live_topology = Mock(
+            side_effect=[
+                (full_ports, full_links),
+                (full_ports, full_links),
+                (degraded_ports, degraded_links),
+            ]
+        )
+        # Simulate stale ONOS PathService still returning direct S1->S2 link; compiler must ignore it.
+        ctrl.get_paths = Mock(
+            return_value=[
+                {"links": [{"src": {"device": switch_to_dpid["S1"]}, "dst": {"device": switch_to_dpid["S2"]}}]}
+            ]
+        )
+        ctrl.clear_app_flows = Mock()
+        pushed = []
+        ctrl.push_flows = Mock(side_effect=lambda flows: pushed.extend(flows) or {"flows": flows})
+
+        monitor = OpenFlowLinkMonitor(ctrl, cfg, switch_to_dpid)
+        self.assertFalse(monitor.poll_once())  # initial seed
+        self.assertFalse(monitor.poll_once())  # unchanged
+        self.assertTrue(monitor.poll_once())   # S1<->S2 dropped -> resync!
+
+        # Verify csnet-PC1 -> csnet-PC2 on S1 now outputs on port "2" (v1-S1 -> S3), not "1" (v0-S1).
+        pc1_to_pc2_on_s1 = [
+            f
+            for f in pushed
+            if f["deviceId"] == switch_to_dpid["S1"]
+            and f["priority"] == 42000
+            and {"type": "ETH_SRC", "mac": "4a:c6:03:71:22:cf"} in f["selector"]["criteria"]
+            and {"type": "ETH_DST", "mac": "7a:2e:d0:d0:7a:2c"} in f["selector"]["criteria"]
+        ]
+        self.assertEqual(len(pc1_to_pc2_on_s1), 1)
+        self.assertEqual(pc1_to_pc2_on_s1[0]["treatment"]["instructions"], [{"type": "OUTPUT", "port": "2"}])
+
+        # Verify S3 forwards csnet-PC1 -> csnet-PC2 out port "2" (v2-S3 -> S2).
+        pc1_to_pc2_on_s3 = [
+            f
+            for f in pushed
+            if f["deviceId"] == switch_to_dpid["S3"]
+            and f["priority"] == 42000
+            and {"type": "ETH_SRC", "mac": "4a:c6:03:71:22:cf"} in f["selector"]["criteria"]
+            and {"type": "ETH_DST", "mac": "7a:2e:d0:d0:7a:2c"} in f["selector"]["criteria"]
+        ]
+        self.assertEqual(len(pc1_to_pc2_on_s3), 1)
+        self.assertEqual(pc1_to_pc2_on_s3[0]["treatment"]["instructions"], [{"type": "OUTPUT", "port": "2"}])
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import os
 import shutil
 import socket
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -463,17 +464,65 @@ class ONOSController:
 
         return port_map, link_ports
 
+    def get_live_topology(
+        self,
+        switch_to_dpid: dict[str, str],
+    ) -> tuple[dict[str, dict[str, str]], dict[tuple[str, str], str]]:
+        """Snapshot currently enabled switch ports and active inter-switch links from ONOS."""
+        dpid_to_switch = {dpid: sw for sw, dpid in switch_to_dpid.items()}
+        available = {
+            d["id"] for d in self.get_devices() if d.get("available", False)
+        }
+
+        port_map: dict[str, dict[str, str]] = {}
+        enabled_ports: dict[str, set[str]] = {}
+        for sw, dpid in switch_to_dpid.items():
+            if dpid not in available:
+                port_map[sw] = {}
+                enabled_ports[sw] = set()
+                continue
+            ports = self.get_device_ports(dpid)
+            enabled = [p for p in ports if p.get("isEnabled", False)]
+            enabled_ports[sw] = {str(p["port"]) for p in enabled if "port" in p}
+            port_map[sw] = {
+                p.get("annotations", {}).get("portName", ""): str(p["port"])
+                for p in enabled
+                if p.get("annotations", {}).get("portName")
+            }
+
+        link_ports: dict[tuple[str, str], str] = {}
+        for link in self.get_links():
+            if link.get("state") != "ACTIVE":
+                continue
+            src_dev = link["src"]["device"]
+            dst_dev = link["dst"]["device"]
+            if src_dev not in dpid_to_switch or dst_dev not in dpid_to_switch:
+                continue
+            src_sw = dpid_to_switch[src_dev]
+            dst_sw = dpid_to_switch[dst_dev]
+            src_port = str(link["src"]["port"])
+            dst_port = str(link["dst"]["port"])
+            if src_port in enabled_ports.get(src_sw, set()) and dst_port in enabled_ports.get(dst_sw, set()):
+                link_ports[(src_sw, dst_sw)] = src_port
+
+        return port_map, link_ports
+
     def compile_flows(
         self,
         config: dict,
         switch_to_dpid: dict[str, str],
+        *,
+        live_topology: tuple[dict[str, dict[str, str]], dict[tuple[str, str], str]] | None = None,
     ) -> list[dict[str, Any]]:
         """Compile tenant and ACL rules without changing ONOS."""
         s2s_detailed = config["teras:connections"].get("s2s_detailed", [])
         h2s_detailed = config["teras:connections"].get("h2s_detailed", [])
         acls = config.get("teras:acls") or []
 
-        port_map, link_ports = self.wait_for_topology(switch_to_dpid, s2s_detailed)
+        if live_topology is not None:
+            port_map, link_ports = live_topology
+        else:
+            port_map, link_ports = self.wait_for_topology(switch_to_dpid, s2s_detailed)
         dpid_to_switch = {dpid: sw for sw, dpid in switch_to_dpid.items()}
 
         # Build host lookup indexed by host name and grouped by tenant.
@@ -668,9 +717,15 @@ class ONOSController:
 
         return flows
 
-    def sync_flows(self, config: dict, switch_to_dpid: dict[str, str]) -> int:
+    def sync_flows(
+        self,
+        config: dict,
+        switch_to_dpid: dict[str, str],
+        *,
+        live_topology: tuple[dict[str, dict[str, str]], dict[tuple[str, str], str]] | None = None,
+    ) -> int:
         """Compile and replace this application's OpenFlow rules."""
-        flows = self.compile_flows(config, switch_to_dpid)
+        flows = self.compile_flows(config, switch_to_dpid, live_topology=live_topology)
         self.clear_app_flows()
         self.push_flows(flows)
         print(f"[+] Installed {len(flows)} OpenFlow rules via ONOS")
@@ -773,7 +828,7 @@ class ONOSController:
         if (src_sw, dst_sw) in cache:
             return cache[(src_sw, dst_sw)]
 
-        # Ask ONOS PathService first.
+        # Ask ONOS PathService first, but only accept paths using live links in adj.
         try:
             paths = self.get_paths(switch_to_dpid[src_sw], switch_to_dpid[dst_sw])
             if paths:
@@ -782,8 +837,12 @@ class ONOSController:
                     sw_path = [dpid_to_switch[links[0]["src"]["device"]]]
                     for link in links:
                         sw_path.append(dpid_to_switch[link["dst"]["device"]])
-                    cache[(src_sw, dst_sw)] = sw_path
-                    return sw_path
+                    if all(
+                        sw_path[i + 1] in adj.get(sw_path[i], [])
+                        for i in range(len(sw_path) - 1)
+                    ):
+                        cache[(src_sw, dst_sw)] = sw_path
+                        return sw_path
         except Exception:
             pass
 
@@ -945,3 +1004,82 @@ def disable_tx_checksum_offload(pid: int, ifname: str) -> None:
         raise RuntimeError(
             f"Failed disabling TX checksum offload on {ifname} (pid {pid}): {detail}"
         )
+
+
+class OpenFlowLinkMonitor:
+    """Watches ONOS live inter-switch links and resyncs OpenFlow rules on link changes."""
+
+    def __init__(
+        self,
+        controller: ONOSController,
+        config: dict[str, Any],
+        switch_to_dpid: dict[str, str],
+        *,
+        poll_interval: float = 1.5,
+        lock: threading.Lock | None = None,
+    ):
+        self.controller = controller
+        self.config = config
+        self.switch_to_dpid = switch_to_dpid
+        self.poll_interval = poll_interval
+        self._lock = lock or threading.Lock()
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._last_links: frozenset[tuple[str, str]] | None = None
+
+    def poll_once(self) -> bool:
+        """Check live ONOS topology once; resync flows if inter-switch links changed."""
+        port_map, link_ports = self.controller.get_live_topology(self.switch_to_dpid)
+        current_links = frozenset(
+            (src, dst)
+            for (src, dst) in link_ports
+            if (dst, src) in link_ports
+        )
+        if self._last_links is None:
+            self._last_links = current_links
+            return False
+        if current_links == self._last_links:
+            return False
+
+        removed = sorted(self._last_links - current_links)
+        added = sorted(current_links - self._last_links)
+        print(
+            f"[!] OpenFlow link change detected (removed={removed}, added={added}); "
+            "resyncing OpenFlow rules..."
+        )
+        with self._lock:
+            self.controller.sync_flows(
+                self.config,
+                self.switch_to_dpid,
+                live_topology=(port_map, link_ports),
+            )
+        self._last_links = current_links
+        return True
+
+    def _run(self) -> None:
+        while not self._stop_event.wait(self.poll_interval):
+            try:
+                self.poll_once()
+            except Exception as exc:
+                print(f"[!] OpenFlow link monitor error: {exc}")
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        try:
+            self.poll_once()
+        except Exception:
+            pass
+        self._thread = threading.Thread(
+            target=self._run,
+            name="openflow-link-monitor",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop_event.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=timeout)
+        self._thread = None

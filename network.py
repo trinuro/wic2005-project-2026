@@ -53,7 +53,7 @@ def partition_network(
 
     return reserved_net, remaining_subnets
 
-from config_verification import verify, verify_running_config
+from config_verification import validate_switch_topology, verify, verify_running_config
 
 class InvalidConfigError(Exception):
     pass
@@ -554,20 +554,67 @@ class Network:
                 print(f"[+] Appended route from {current_name} to {dst_ip} via {next_hop_name} ({next_hop_ip})")
                 print(f"[+] Appended IPv6 route from {current_name} to {dst_ipv6} via {next_hop_name} ({next_hop_ipv6})")
                 
-                # Configure backup routes
-                # Get backup route
-                backup_interface = None
-                for interface in interfaces:
-                    int_name = interface["name"]
-                    if int_name == src_int or int_name not in s2s_int_names:
-                        continue # skip current int or non-link interfaces
+                # Configure backup routes using a path that avoids the direct primary link.
+                backup_hop = self._find_backup_next_hop(
+                    current_name, name, detailed_connections
+                )
+                if backup_hop is not None:
+                    int_name, gw_v4, gw_v6 = backup_hop
+                    ifindex = ipr.link_lookup(ifname=int_name)[0]
+                    ipr.route(
+                        "add",
+                        dst=dst_ip,
+                        gateway=gw_v4.split("/")[0],
+                        oif=ifindex,
+                        priority=200,
+                    )
+                    ipr.route(
+                        "add",
+                        dst=dst_ipv6,
+                        gateway=gw_v6.split("/")[0],
+                        oif=ifindex,
+                        priority=200,
+                    )
+                    print(
+                        f"[+] Appended backup routes to {dst_ip} via {int_name} ({gw_v4})"
+                    )
+                    print(
+                        f"[+] Appended backup routes to {dst_ipv6} via {int_name} ({gw_v6})"
+                    )
 
-                    ifindex = ipr.link_lookup(ifname=int_name)[0] 
-                    ipr.route("add", dst=dst_ip, oif=ifindex, priority=200)
-                    ipr.route("add", dst=dst_ipv6, oif=ifindex, priority=200)
-                    print(f"[+] Appended backup routes to {dst_ip} via {int_name}")
-                    print(f"[+] Appended backup routes to {dst_ipv6} via {int_name}")
-                    break
+    @staticmethod
+    def _find_backup_next_hop(
+        src_switch: str,
+        dst_switch: str,
+        detailed_connections: list[dict],
+    ) -> tuple[str, str, str] | None:
+        """Return (local_ifname, peer_ipv4, peer_ipv6) for the first hop avoiding direct src-dst."""
+        from collections import deque
+
+        adj: dict[str, list[tuple[str, str, str, str]]] = {}
+        for conn in detailed_connections:
+            u, v = conn["src"], conn["dst"]
+            adj.setdefault(u, []).append(
+                (v, conn["src_int_name"], conn["dst_ipv4"], conn["dst_ipv6"])
+            )
+            adj.setdefault(v, []).append(
+                (u, conn["dst_int_name"], conn["src_ipv4"], conn["src_ipv6"])
+            )
+
+        queue: deque[tuple[str, tuple[str, str, str] | None]] = deque([(src_switch, None)])
+        visited = {src_switch}
+        while queue:
+            curr, first_hop = queue.popleft()
+            for nxt, ifname, gw_v4, gw_v6 in adj.get(curr, []):
+                if curr == src_switch and nxt == dst_switch:
+                    continue
+                hop = first_hop or (ifname, gw_v4, gw_v6)
+                if nxt == dst_switch:
+                    return hop
+                if nxt not in visited:
+                    visited.add(nxt)
+                    queue.append((nxt, hop))
+        return None
 
                 
     def _record_device_interface(
@@ -694,6 +741,10 @@ class Network:
                 raise RuntimeError("This Network already has containers. Use a fresh instance.")
             # Keep cleanup limited to this run even if the ACL check fails.
             self._static_build_started = True
+            validate_switch_topology(
+                config["teras:underlay"]["devices"],
+                config["teras:connections"]["switch-to-switch"],
+            )
             # Check the rules and tools before starting any containers.
             if acl_mode is not None:
                 from access_control import AccessControl
@@ -976,16 +1027,35 @@ class Network:
                         route4,
                     )
                     primary6 = route6
-                    backup_interfaces = []
-                    for backup in routes4:
+                    backup_routes = []
+                    for backup4 in routes4:
                         if (
-                            backup.get_attr("RTA_DST") == destination4
-                            and backup.get_attr("RTA_PRIORITY") == 200
+                            backup4.get_attr("RTA_DST") == destination4
+                            and backup4.get_attr("RTA_PRIORITY") == 200
                         ):
-                            interface = ipr.get_links(index=backup.get_attr("RTA_OIF"))[0]
+                            oif = backup4.get_attr("RTA_OIF")
+                            interface = ipr.get_links(index=oif)[0]
                             name = interface.get_attr("IFLA_IFNAME")
-                            if name not in backup_interfaces:
-                                backup_interfaces.append(name)
+                            backup6 = next(
+                                (
+                                    r
+                                    for r in routes6
+                                    if r.get_attr("RTA_PRIORITY") == 200
+                                    and r.get_attr("RTA_OIF") == oif
+                                ),
+                                None,
+                            )
+                            backup_routes.append(
+                                {
+                                    "interface": name,
+                                    "gateway_ipv4": backup4.get_attr("RTA_GATEWAY"),
+                                    "gateway_ipv6": (
+                                        backup6.get_attr("RTA_GATEWAY")
+                                        if backup6
+                                        else None
+                                    ),
+                                }
+                            )
                     primary_oif = primary4.get_attr("RTA_OIF")
                     primary_interface = (
                         ipr.get_links(index=primary_oif)[0].get_attr("IFLA_IFNAME")
@@ -1005,7 +1075,7 @@ class Network:
                             primary6.get_attr("RTA_GATEWAY") if primary6 else None
                         ),
                         "interface": primary_interface,
-                        "backup_interfaces": backup_interfaces,
+                        "backup_routes": backup_routes,
                     }
             finally:
                 ipr.close()
@@ -1224,19 +1294,20 @@ class Network:
                 if route["family"] == family
             ):
                 return False
-        for interface_name in specification["backup_interfaces"]:
-            interface = ipr.link_lookup(ifname=interface_name)
+        for backup in specification.get("backup_routes", []):
+            interface = ipr.link_lookup(ifname=backup["interface"])
             if not interface:
                 return False
-            for family, destination in (
-                (socket.AF_INET, specification["destination"]),
-                (socket.AF_INET6, specification["destination_ipv6"]),
+            for family, destination, gateway in (
+                (socket.AF_INET, specification["destination"], backup["gateway_ipv4"]),
+                (socket.AF_INET6, specification["destination_ipv6"], backup["gateway_ipv6"]),
             ):
                 target = ipaddress.ip_interface(destination)
                 if not any(
                     route["family"] == family
                     and route.get_attr("RTA_DST") == str(target.ip)
                     and route["dst_len"] == target.network.prefixlen
+                    and route.get_attr("RTA_GATEWAY") == gateway
                     and route.get_attr("RTA_OIF") == interface[0]
                     and route.get_attr("RTA_PRIORITY") == 200
                     for route in routes
@@ -1483,11 +1554,12 @@ class Network:
             family=socket.AF_INET6,
             proto=4,
         )
-        for interface_name in specification["backup_interfaces"]:
-            interface = ipr.link_lookup(ifname=interface_name)[0]
+        for backup in specification.get("backup_routes", []):
+            interface = ipr.link_lookup(ifname=backup["interface"])[0]
             ipr.route(
                 "add",
                 dst=specification["destination"],
+                gateway=backup["gateway_ipv4"],
                 oif=interface,
                 priority=200,
                 proto=4,
@@ -1495,6 +1567,7 @@ class Network:
             ipr.route(
                 "add",
                 dst=specification["destination_ipv6"],
+                gateway=backup["gateway_ipv6"],
                 oif=interface,
                 priority=200,
                 family=socket.AF_INET6,

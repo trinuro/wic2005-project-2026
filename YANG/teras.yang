@@ -66,6 +66,10 @@ module teras {
 		}
 		list devices{
 			key name;
+			min-elements 3;
+			must "count(/teras:connections/switch-to-switch[src = current()/name or dst = current()/name]) >= 2" {
+				error-message "Every switch must have at least 2 switch-to-switch links for a backup path.";
+			}
 			leaf name {
 				type string{
 					length 1..4;
@@ -220,6 +224,13 @@ module teras {
 		}
 		list switch-to-switch {
 			key "src dst";
+			min-elements 3;
+			must "src != dst" {
+				error-message "A switch cannot connect to itself in switch-to-switch.";
+			}
+			must "not(../switch-to-switch[src = current()/dst and dst = current()/src])" {
+				error-message "Duplicate reverse switch-to-switch link is not allowed.";
+			}
 			leaf src {
 				type leafref {
 					path "/teras:underlay/devices/name";
