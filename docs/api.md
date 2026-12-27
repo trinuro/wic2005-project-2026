@@ -61,7 +61,7 @@ Code: [`api_auth.py`](../api_auth.py).
 | Account | Role | Can use |
 | --- | --- | --- |
 | `admin` | `admin` | Every endpoint, including `POST /plans`, `POST /plans/{id}/apply`, `POST /intents`, `POST /acls`, `DELETE /acls/{name}` and `GET /audit` |
-| `reader` | `read` | `GET /auth/whoami`, `GET /intents`, `GET /plans/{id}`, `GET /verification` |
+| `reader` | `read` | `GET /auth/whoami`, `GET /intents`, `GET /plans/{id}`, `GET /verification`, and all `GET /config...` endpoints |
 | (no token) | — | `GET /health`, `/docs`, `/openapi.json` |
 
 `POST /plans` is admin-only because it can switch the active intent (`?intent_id=`).
@@ -155,6 +155,8 @@ The response contains a generated `intent_id` and a file under
 
 - **Request Body** (`IntentRequest`): `{"intent": {...}}`
 - **201 Created** (`IntentResponse`)
+- **200 OK** (`IntentResponse`): the identical intent already exists; `changed` is
+  `false` and no new file is created
 - **422 Unprocessable Entity**: YANG or ACL validation failed
 
 ### `GET /intents`
@@ -177,11 +179,74 @@ and plan.
     "action": "block"
   }
   ```
-- **409 Conflict**: the ACL name already exists.
+- If the same ACL name and details are submitted again, the endpoint returns
+  `changed: false` and does not create a new intent version.
+- **409 Conflict**: the ACL name exists with different details.
 
 ### `DELETE /acls/{name}`
 
 Remove an ACL, save a new intent version, activate it, and create a plan.
+Deleting a missing ACL is a no-op and returns `changed: false`.
+
+### `DELETE /tenants/{tenant}/hosts/{host}`
+
+Remove host `host` from tenant `tenant`. The API also removes:
+
+- host-to-switch connections that reference the host;
+- ACL rules whose source or destination is the host.
+
+The API validates the complete intent, saves a new version, activates it, and
+creates a plan. Removing a host that is already absent is a no-op:
+`changed` is `false`, no new intent file is created, and the plan has no changes.
+
+### `GET /config`
+
+Return the complete running configuration exported by the selected network
+backend.
+
+### `GET /config/underlay`
+
+Return the underlay configuration.
+
+### `GET /config/devices`
+
+List all devices.
+
+### `GET /config/devices/{device}`
+
+Read one device.
+
+### `GET /config/devices/{device}/interfaces`
+
+List interfaces/endpoints on one device.
+
+### `GET /config/devices/{device}/endpoints`
+
+Alias of `/config/devices/{device}/interfaces`.
+
+### `GET /config/tenants`
+
+List all tenants.
+
+### `GET /config/tenants/{tenant}`
+
+Read one tenant.
+
+### `GET /config/tenants/{tenant}/hosts`
+
+List hosts in one tenant.
+
+### `GET /config/tenants/{tenant}/hosts/{host}`
+
+Read one host in one tenant.
+
+### `GET /config/connections`
+
+Read all connections.
+
+### `GET /config/acls`
+
+List all ACLs.
 
 ### `POST /plans`
 
