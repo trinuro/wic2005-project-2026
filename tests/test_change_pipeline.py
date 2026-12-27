@@ -24,6 +24,7 @@ def sample_intent():
             "devices": [
                 {"name": "S1", "type": "bridge"},
                 {"name": "S2", "type": "bridge"},
+                {"name": "S3", "type": "bridge"},
             ],
         },
         "teras:tenants": [
@@ -51,7 +52,11 @@ def sample_intent():
             },
         ],
         "teras:connections": {
-            "switch-to-switch": [{"src": "S1", "dst": "S2"}],
+            "switch-to-switch": [
+                {"src": "S1", "dst": "S2"},
+                {"src": "S1", "dst": "S3"},
+                {"src": "S2", "dst": "S3"},
+            ],
             "host-to-switch": [
                 {"src": "PC1", "dst": "S1"},
                 {"src": "PC2", "dst": "S2"},
@@ -131,6 +136,16 @@ class DesiredStateTests(unittest.TestCase):
 
         self.assertEqual(route["gateway_ipv4"], "10.0.0.130")
         self.assertEqual(route["gateway_ipv6"], "2001:db8:0:1::2")
+        self.assertEqual(
+            route["backup_routes"],
+            [
+                {
+                    "interface": "v1-S1",
+                    "gateway_ipv4": "10.0.0.134",
+                    "gateway_ipv6": "2001:db8:0:2::2",
+                }
+            ],
+        )
 
     def test_changed_bridge_replans_attached_tenant_resources(self):
         desired = build_desired_state(sample_intent())
@@ -143,6 +158,14 @@ class DesiredStateTests(unittest.TestCase):
         self.assertEqual(changes["bridge:startup:S1"], "update")
         self.assertEqual(changes["host-link:PC1"], "update")
         self.assertEqual(changes["vxlan:startup:S1"], "update")
+
+    def test_build_desired_state_rejects_two_switch_topology(self):
+        intent = sample_intent()
+        intent["teras:underlay"]["devices"] = intent["teras:underlay"]["devices"][:2]
+        intent["teras:connections"]["switch-to-switch"] = [{"src": "S1", "dst": "S2"}]
+
+        with self.assertRaisesRegex(ValueError, "At least 3 switches"):
+            build_desired_state(intent)
 
 
 class PipelineOperationTests(unittest.TestCase):

@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import yaml
 
-from config_verification import verify, verify_running_config
+from config_verification import validate_switch_topology, verify, verify_running_config
 from network import InvalidConfigError, Network, read_config
 from openflow_network import OpenFlowNetwork
 
@@ -18,11 +18,19 @@ def minimal_intent():
         "teras:underlay": {
             "ipv4_address": "10.0.0.0/8",
             "ipv6_address": "2001:db8::/48",
-            "devices": [{"name": "S1", "type": "bridge"}],
+            "devices": [
+                {"name": "S1", "type": "bridge"},
+                {"name": "S2", "type": "bridge"},
+                {"name": "S3", "type": "bridge"},
+            ],
         },
         "teras:tenants": [],
         "teras:connections": {
-            "switch-to-switch": [],
+            "switch-to-switch": [
+                {"src": "S1", "dst": "S2"},
+                {"src": "S1", "dst": "S3"},
+                {"src": "S2", "dst": "S3"},
+            ],
             "host-to-switch": [],
         },
     }
@@ -94,14 +102,8 @@ class RuntimeObservationTests(unittest.TestCase):
 
         self.assertEqual(snapshot.resources, {})
 
-    def test_empty_two_switch_network_does_not_inspect_missing_namespaces(self):
+    def test_empty_network_does_not_inspect_missing_namespaces(self):
         intent = minimal_intent()
-        intent["teras:underlay"]["devices"].append(
-            {"name": "S2", "type": "bridge"}
-        )
-        intent["teras:connections"]["switch-to-switch"].append(
-            {"src": "S1", "dst": "S2"}
-        )
         network = self.network_with_containers([], intent)
 
         with patch.object(
@@ -124,7 +126,7 @@ class RuntimeObservationTests(unittest.TestCase):
             },
         )
         stopped = SimpleNamespace(
-            name="S2",
+            name="S4",
             status="exited",
             labels={"teras.managed": "true", "teras.role": "other"},
         )
@@ -132,6 +134,7 @@ class RuntimeObservationTests(unittest.TestCase):
 
         namespace = SimpleNamespace(
             get_links=lambda **kwargs: [],
+            link_lookup=lambda **kwargs: [],
             get_routes=lambda **kwargs: [],
             close=lambda: None,
         )
@@ -259,6 +262,7 @@ class RuntimeObservationTests(unittest.TestCase):
         route = RouteMessage()
         namespace = SimpleNamespace(
             get_links=lambda **kwargs: [],
+            link_lookup=lambda **kwargs: [],
             get_routes=lambda family: [route] if family == socket.AF_INET else [],
             close=lambda: None,
         )
@@ -280,6 +284,7 @@ class YangAndRunningConfigTests(unittest.TestCase):
                 "devices": [
                     {"name": "S1", "type": "bridge"},
                     {"name": "S2", "type": "bridge"},
+                    {"name": "S3", "type": "bridge"},
                 ],
             },
             "teras:tenants": [
@@ -299,7 +304,11 @@ class YangAndRunningConfigTests(unittest.TestCase):
             ],
             "teras:connections": {
                 "host-to-switch": [{"src": "csnet-PC1", "dst": "S1"}],
-                "switch-to-switch": [{"src": "S1", "dst": "S2"}],
+                "switch-to-switch": [
+                    {"src": "S1", "dst": "S2"},
+                    {"src": "S1", "dst": "S3"},
+                    {"src": "S2", "dst": "S3"},
+                ],
             },
         }
 
@@ -366,16 +375,27 @@ class YangAndRunningConfigTests(unittest.TestCase):
         ]
         self.assertFalse(verify_running_config(config, ".env"))
 
-        config["teras:connections"]["switch-to-controller"].append(
-            {
-                "src": "S2",
-                "dst": "teras-onos",
-                "src_ipv4": "10.0.0.4/24",
-                "src_ipv6": "2001:2616::4/64",
-                "dst_ipv4": "10.0.0.2/24",
-                "dst_ipv6": "2001:2616::2/64",
-                "openflow_port": 6653,
-            }
+        config["teras:connections"]["switch-to-controller"].extend(
+            [
+                {
+                    "src": "S2",
+                    "dst": "teras-onos",
+                    "src_ipv4": "10.0.0.4/24",
+                    "src_ipv6": "2001:2616::4/64",
+                    "dst_ipv4": "10.0.0.2/24",
+                    "dst_ipv6": "2001:2616::2/64",
+                    "openflow_port": 6653,
+                },
+                {
+                    "src": "S3",
+                    "dst": "teras-onos",
+                    "src_ipv4": "10.0.0.5/24",
+                    "src_ipv6": "2001:2616::5/64",
+                    "dst_ipv4": "10.0.0.2/24",
+                    "dst_ipv6": "2001:2616::2/64",
+                    "openflow_port": 6653,
+                },
+            ]
         )
         self.assertTrue(verify_running_config(config, ".env"))
 
@@ -452,7 +472,10 @@ class YangAndRunningConfigTests(unittest.TestCase):
 
         self.assertEqual(payload["teras:underlay"]["controller"]["name"], "teras-onos")
         s2c = payload["teras:connections"]["switch-to-controller"]
-        self.assertEqual([(c["src"], c["dst"]) for c in s2c], [("S1", "teras-onos"), ("S2", "teras-onos")])
+        self.assertEqual(
+            [(c["src"], c["dst"]) for c in s2c],
+            [("S1", "teras-onos"), ("S2", "teras-onos"), ("S3", "teras-onos")],
+        )
         self.assertEqual(
             payload["teras:underlay"]["devices"][0]["interfaces"][0],
             {"name": "eth0", "ipv4_address": "10.0.0.3/24", "ipv6_address": "2001:2616::3/64"},
@@ -500,6 +523,15 @@ class YangAndRunningConfigTests(unittest.TestCase):
                 "dst": "teras-onos",
                 "src_ipv4": "10.0.0.4/24",
                 "src_ipv6": "2001:2616::4/64",
+                "dst_ipv4": "10.0.0.2/24",
+                "dst_ipv6": "2001:2616::2/64",
+                "openflow_port": 6653,
+            },
+            {
+                "src": "S3",
+                "dst": "teras-onos",
+                "src_ipv4": "10.0.0.5/24",
+                "src_ipv6": "2001:2616::5/64",
                 "dst_ipv4": "10.0.0.2/24",
                 "dst_ipv6": "2001:2616::2/64",
                 "openflow_port": 6653,
@@ -618,7 +650,11 @@ class YangAndRunningConfigTests(unittest.TestCase):
         )
         self.assertEqual(
             actual.resources["openflow-policy:current"]["switch-to-switch"],
-            [{"src": "S1", "dst": "S2"}],
+            [
+                {"src": "S1", "dst": "S2"},
+                {"src": "S1", "dst": "S3"},
+                {"src": "S2", "dst": "S3"},
+            ],
         )
 
     def test_openflow_policy_update_reconciles_acl_only(self):
@@ -680,6 +716,168 @@ class YangAndRunningConfigTests(unittest.TestCase):
 
         network.rebuild_openflow.assert_called_once_with()
         network.reconcile_openflow.assert_not_called()
+
+
+class BackupTopologyValidationTests(unittest.TestCase):
+    def _intent_with_topology(self, switch_names, links):
+        return {
+            "teras:underlay": {
+                "ipv4_address": "10.0.0.0/8",
+                "ipv6_address": "2001:2616::/48",
+                "devices": [{"name": name, "type": "bridge"} for name in switch_names],
+            },
+            "teras:tenants": [],
+            "teras:connections": {
+                "host-to-switch": [],
+                "switch-to-switch": [{"src": s, "dst": d} for s, d in links],
+            },
+        }
+
+    def test_two_switches_are_rejected(self):
+        intent = self._intent_with_topology(["S1", "S2"], [("S1", "S2")])
+        self.assertFalse(verify(intent, ".env"))
+        with self.assertRaisesRegex(ValueError, "At least 3 switches"):
+            validate_switch_topology(
+                intent["teras:underlay"]["devices"],
+                intent["teras:connections"]["switch-to-switch"],
+            )
+
+    def test_switch_with_fewer_than_two_links_is_rejected(self):
+        intent = self._intent_with_topology(
+            ["S1", "S2", "S3"], [("S1", "S2"), ("S1", "S3")]
+        )
+        self.assertFalse(verify(intent, ".env"))
+        with self.assertRaisesRegex(ValueError, "at least 2 links"):
+            validate_switch_topology(
+                intent["teras:underlay"]["devices"],
+                intent["teras:connections"]["switch-to-switch"],
+            )
+
+    def test_duplicate_reverse_link_does_not_satisfy_backup_requirement(self):
+        intent = self._intent_with_topology(
+            ["S1", "S2", "S3"],
+            [("S1", "S2"), ("S2", "S1"), ("S1", "S3"), ("S2", "S3")],
+        )
+        self.assertFalse(verify(intent, ".env"))
+        with self.assertRaisesRegex(ValueError, "Duplicate switch-to-switch link"):
+            validate_switch_topology(
+                intent["teras:underlay"]["devices"],
+                intent["teras:connections"]["switch-to-switch"],
+            )
+
+    def test_disconnected_triangles_are_rejected(self):
+        intent = self._intent_with_topology(
+            ["S1", "S2", "S3", "S4", "S5", "S6"],
+            [
+                ("S1", "S2"), ("S1", "S3"), ("S2", "S3"),
+                ("S4", "S5"), ("S4", "S6"), ("S5", "S6"),
+            ],
+        )
+        self.assertFalse(verify(intent, ".env"))
+        with self.assertRaisesRegex(ValueError, "connected"):
+            validate_switch_topology(
+                intent["teras:underlay"]["devices"],
+                intent["teras:connections"]["switch-to-switch"],
+            )
+
+    def test_bridge_link_without_backup_path_is_rejected(self):
+        # Two triangles joined by a single bridge S3-S4: every switch has degree >= 2,
+        # but S3-S4 has no backup path if it fails.
+        intent = self._intent_with_topology(
+            ["S1", "S2", "S3", "S4", "S5", "S6"],
+            [
+                ("S1", "S2"), ("S1", "S3"), ("S2", "S3"),
+                ("S3", "S4"),
+                ("S4", "S5"), ("S4", "S6"), ("S5", "S6"),
+            ],
+        )
+        self.assertFalse(verify(intent, ".env"))
+        with self.assertRaisesRegex(ValueError, "bridge"):
+            validate_switch_topology(
+                intent["teras:underlay"]["devices"],
+                intent["teras:connections"]["switch-to-switch"],
+            )
+
+    def test_valid_three_switch_triangle_and_four_switch_ring_pass(self):
+        triangle = self._intent_with_topology(
+            ["S1", "S2", "S3"], [("S1", "S2"), ("S1", "S3"), ("S2", "S3")]
+        )
+        ring4 = self._intent_with_topology(
+            ["S1", "S2", "S3", "S4"],
+            [("S1", "S2"), ("S2", "S3"), ("S3", "S4"), ("S4", "S1")],
+        )
+        self.assertTrue(verify(triangle, ".env"))
+        self.assertTrue(verify(ring4, ".env"))
+
+    def test_runtime_builders_reject_two_switch_topology_before_setup(self):
+        of_net = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        with self.assertRaisesRegex(ValueError, "At least 3 switches"):
+            of_net._validate_switch_connectivity(
+                [{"name": "S1"}, {"name": "S2"}], [["S1", "S2"]]
+            )
+
+        static_net = Network.__new__(Network)
+        static_net.config = self._intent_with_topology(["S1", "S2"], [("S1", "S2")])
+        static_net.config["docker_containers"] = []
+        with patch.object(static_net, "setup") as setup_mock:
+            ok = static_net.build_static()
+        self.assertFalse(ok)
+        setup_mock.assert_not_called()
+
+    def test_static_configure_route_includes_gateway_on_backup_routes(self):
+        net = Network.__new__(Network)
+        ipr = Mock()
+        ipr.link_lookup.side_effect = lambda ifname: [10] if ifname == "v0-S1" else [11]
+        spec = {
+            "switch": "S1",
+            "destination": "10.0.0.2/32",
+            "destination_ipv6": "2001:db8::2/128",
+            "gateway_ipv4": "10.0.0.130",
+            "gateway_ipv6": "2001:db8:0:1::2",
+            "interface": "v0-S1",
+            "backup_routes": [
+                {
+                    "interface": "v1-S1",
+                    "gateway_ipv4": "10.0.0.134",
+                    "gateway_ipv6": "2001:db8:0:2::2",
+                }
+            ],
+        }
+
+        net._configure_route(ipr, spec)
+
+        backup_calls = [
+            c.kwargs for c in ipr.route.call_args_list if c.kwargs.get("priority") == 200
+        ]
+        self.assertEqual(len(backup_calls), 2)
+        self.assertEqual(backup_calls[0]["gateway"], "10.0.0.134")
+        self.assertEqual(backup_calls[0]["oif"], 11)
+        self.assertEqual(backup_calls[1]["gateway"], "2001:db8:0:2::2")
+        self.assertEqual(backup_calls[1]["oif"], 11)
+
+    def test_find_backup_next_hop_picks_alternate_path_avoiding_direct_link(self):
+        conns = [
+            {
+                "src": "S1", "dst": "S2",
+                "src_int_name": "v0-S1", "dst_int_name": "v0-S2",
+                "src_ipv4": "10.0.0.129/30", "dst_ipv4": "10.0.0.130/30",
+                "src_ipv6": "2001:db8:0:1::1/64", "dst_ipv6": "2001:db8:0:1::2/64",
+            },
+            {
+                "src": "S1", "dst": "S3",
+                "src_int_name": "v1-S1", "dst_int_name": "v1-S3",
+                "src_ipv4": "10.0.0.133/30", "dst_ipv4": "10.0.0.134/30",
+                "src_ipv6": "2001:db8:0:2::1/64", "dst_ipv6": "2001:db8:0:2::2/64",
+            },
+            {
+                "src": "S3", "dst": "S2",
+                "src_int_name": "v2-S3", "dst_int_name": "v2-S2",
+                "src_ipv4": "10.0.0.137/30", "dst_ipv4": "10.0.0.138/30",
+                "src_ipv6": "2001:db8:0:3::1/64", "dst_ipv6": "2001:db8:0:3::2/64",
+            },
+        ]
+        hop = Network._find_backup_next_hop("S1", "S2", conns)
+        self.assertEqual(hop, ("v1-S1", "10.0.0.134/30", "2001:db8:0:2::2/64"))
 
 
 if __name__ == "__main__":
