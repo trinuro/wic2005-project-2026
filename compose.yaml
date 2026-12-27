@@ -1,0 +1,49 @@
+services:
+  teras-api:
+    build: .
+    # The existing controller uses host loopback and /proc/<host pid>/ns/net.
+    network_mode: host
+    pid: host
+    cap_add: [NET_ADMIN, SYS_ADMIN, SYS_PTRACE]
+    stop_grace_period: 2m
+    environment:
+      TERAS_LOG_DIR: /var/log/teras
+      TERAS_SAMPLE_SECONDS: ${TERAS_SAMPLE_SECONDS:-5}
+      TERAS_AUTO_REPAIR: ${TERAS_AUTO_REPAIR:-false}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - runtime:/app/config
+      - audit:/app/logs
+      - ${TERAS_INTENT:-./config/intent.yaml.example}:/app/config/intent.yaml:ro
+      - logs:/var/log/teras
+
+  alloy:
+    image: grafana/alloy:v1.12.1
+    command: [run, --storage.path=/var/lib/alloy/data, /etc/alloy/config.alloy]
+    volumes:
+      - ./observability/config.alloy:/etc/alloy/config.alloy:ro
+      - logs:/var/log/teras:ro
+      - positions:/var/lib/alloy/data
+
+  loki:
+    image: grafana/loki:3.6.3
+    command: [-config.file=/etc/loki/teras.yaml]
+    volumes:
+      - ./observability/loki.yaml:/etc/loki/teras.yaml:ro
+      - loki:/loki
+
+  grafana:
+    image: grafana/grafana:12.3.1
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/etc/teras/dashboards:ro
+
+volumes:
+  runtime:
+  audit:
+  logs:
+  positions:
+  loki:
+  grafana:

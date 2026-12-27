@@ -17,6 +17,7 @@ import yaml
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
+import telemetry
 from change_pipeline import (
     ApplyResult,
     Change,
@@ -211,7 +212,8 @@ def create_app(
             }
             app.state.active_intent_id = "current"
             app.state.pipeline_lock = asyncio.Lock()
-            yield
+            async with telemetry.lifespan(app):
+                yield
         finally:
             if pipeline is not None:
                 await asyncio.get_running_loop().run_in_executor(
@@ -324,6 +326,9 @@ def create_app(
     @app.get("/docs", include_in_schema=False)
     def docs():
         return swagger_page(app.openapi_url, app.title)
+
+    if telemetry.enabled():
+        app.middleware("http")(telemetry.record_request)
 
     @app.get("/health", tags=["service"], summary="Check API service health")
     def health():
@@ -841,10 +846,12 @@ def create_app(
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
 
             stored.applied = True
+            request.state.applied_count = len(result.applied)
             verification = await run_network_operation(
                 request.app,
                 request.app.state.pipeline.verify,
             )
+            request.state.matches = verification.matches
             add_audit_detail(
                 request,
                 applied=len(result.applied),
@@ -872,6 +879,7 @@ def create_app(
                 request.app,
                 request.app.state.pipeline.verify,
             )
+            request.state.matches = result.matches
             return _verification_response(result)
 
     label_routes(app)

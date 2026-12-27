@@ -1,0 +1,4 @@
+services:
+  teras-api:
+    security_opt:
+      - apparmor=unconfined

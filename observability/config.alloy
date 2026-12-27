@@ -1,0 +1,31 @@
+loki.source.file "teras" {
+  targets = [
+    {__path__ = "/var/log/teras/*.log", job = "teras"},
+  ]
+  file_match {
+    enabled = true
+    sync_period = "5s"
+  }
+  forward_to = [loki.process.teras.receiver]
+}
+
+loki.process "teras" {
+  stage.json {
+    expressions = {ts = "timestamp", kind = "kind", switch = "switch", iface = "interface"}
+  }
+  stage.timestamp {
+    source = "ts"
+    format = "RFC3339Nano"
+  }
+  // Keep counts, paths, timestamps and request IDs out of the index.
+  stage.labels {
+    values = {kind = "", switch = "", iface = ""}
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

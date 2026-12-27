@@ -3,6 +3,7 @@ import hashlib
 import json
 import socket
 import traceback
+import re
 from copy import deepcopy
 
 import docker
@@ -310,6 +311,9 @@ class OpenFlowNetwork(Network):
                     item["port"] = str(item["port"])
                 if "mac" in item:
                     item["mac"] = item["mac"].upper()
+                eth_type = item.get("ethType")
+                if isinstance(eth_type, str) and re.fullmatch(r"0x[0-9a-f]{1,4}", eth_type, re.I):
+                    item["ethType"] = f"0x{int(eth_type, 16):04x}"
                 criteria.append(item)
             instructions = []
             for instruction in flow.get("treatment", {}).get(

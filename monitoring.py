@@ -202,7 +202,7 @@ class OpenFlowMonitor:
             mac = next((p.get("mac") for p in device.get("interfaces", []) if p["name"] == name), None)
             ports[name] = _PortMonitor(name, mac.lower() if mac else None)
 
-    def sample(self, stop=None):
+    def sample(self, stop=None, *, auto_repair=True, tolerate_missing=False):
         from docker.errors import DockerException, NotFound
 
         samples = []
@@ -216,6 +216,9 @@ class OpenFlowMonitor:
                     for number, rx, tx in _STATS.findall(ofctl(container, "dump-ports"))
                 }
             except NotFound as error:
+                if tolerate_missing:
+                    samples.append({"switch": switch, "error": "Switch missing", "offline": True})
+                    continue
                 raise RuntimeError(f"{switch} no longer exists. Restart C5 on a live topology.") from error
             except (DockerException, OSError, RuntimeError) as error:
                 for monitor in monitors.values():
@@ -229,7 +232,11 @@ class OpenFlowMonitor:
                 sample = {"switch": switch, "interface": name}
                 port = ports.get(name)
                 try:
-                    repair = monitor.check(container, dpid, port, stop)
+                    if auto_repair:
+                        repair = monitor.check(container, dpid, port, stop)
+                    else:
+                        monitor.validate(port)
+                        repair = None
                     rx, tx = counters.get(port.number, (None, None))
                     sample.update(state=port.state, admin_up=port.admin_up,
                                   rx_packets=rx, tx_packets=tx, repair=repair)

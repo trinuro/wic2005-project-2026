@@ -1,0 +1,12 @@
+**
+!*.py
+!requirements.txt
+!YANG/
+!YANG/**
+!config/
+!config/intent.yaml.example
+!config/api-tokens.yaml.example
+!config/intent-c3.yaml
+!tests/
+!tests/*.py
+!docs/evidence/openapi.json

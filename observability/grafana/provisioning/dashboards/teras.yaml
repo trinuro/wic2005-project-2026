@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: Teras Hub
+    folder: Teras Hub
+    type: file
+    options:
+      path: /etc/teras/dashboards
