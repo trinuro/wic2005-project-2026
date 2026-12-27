@@ -1,4 +1,5 @@
 The default network is as shown as below. CSNET tenant has 3 hosts, from 10.16.0.1 to .3. Grab tenant has 2 hosts, 10.16.0.1 and 10.16.0.2. Finally, the building tenant has 2 hosts, 10.16.0.1 and 10.16.0.2.
+![network.png](network.png)
 
 First, we will build the network simply using main.py
 ```
