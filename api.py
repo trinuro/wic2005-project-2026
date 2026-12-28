@@ -28,15 +28,19 @@ from change_pipeline import (
 )
 from access_control import blocked_destinations
 from api_auth import (
+    AUDIT_SCOPE_KEY,
     Account,
     AuditLog,
     AuditMiddleware,
     AuthConfigError,
+    SessionStore,
     add_audit_detail,
+    check_login,
     create_token_file,
     endpoint_permissions,
     label_routes,
-    load_accounts,
+    load_credentials,
+    load_logins,
     require_admin,
     require_read,
     validate_accounts,
@@ -110,6 +114,19 @@ class HostChangeResponse(BaseModel):
     plan: PlanResponse
 
 
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    account: str
+    role: str
+
+
 class EndpointPermission(BaseModel):
     method: str
     path: str
@@ -169,6 +186,7 @@ def create_app(
     network_factory: Callable[..., Network] = OpenFlowNetwork,
     intent_directory: str = "config/intents",
     token_file: str = "config/api-tokens.yaml",
+    login_file: str = "config/api-accounts.yaml",
     audit_log: str = "logs/audit.log",
     accounts: dict[str, Account] | None = None,
 ) -> FastAPI:
@@ -176,12 +194,16 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        # Fail closed before touching Docker: no tokens or no audit log, no API.
+        # Fail closed before touching Docker: no credentials or no audit log, no API.
         if accounts is None:
-            app.state.accounts = load_accounts(token_file)
+            app.state.accounts, app.state.logins = load_credentials(
+                token_file, login_file
+            )
         else:
             validate_accounts(accounts)
             app.state.accounts = dict(accounts)
+            app.state.logins = load_logins(login_file)
+        app.state.sessions = SessionStore()
         audit.open()
         app.state.audit_log = audit
         executor = ThreadPoolExecutor(
@@ -333,6 +355,29 @@ def create_app(
     @app.get("/health", tags=["service"], summary="Check API service health")
     def health():
         return {"status": "ok"}
+
+    @app.post(
+        "/auth/login",
+        response_model=LoginResponse,
+        tags=["auth"],
+        summary="Exchange a username and password for an API token",
+        responses={401: {"description": "Wrong username or password"}},
+    )
+    async def login(body: LoginRequest, request: Request, response: Response):
+        record = request.scope.setdefault(AUDIT_SCOPE_KEY, {})
+        found = check_login(request.app.state.logins, body.username, body.password)
+        if found is None:
+            record.update(outcome="unauthenticated", reason="invalid login")
+            raise HTTPException(status_code=401, detail="Wrong username or password")
+        record.update(outcome="allowed", account=found.name, role=found.role)
+        response.headers["Cache-Control"] = "no-store"
+        sessions = request.app.state.sessions
+        return LoginResponse(
+            access_token=sessions.create(found),
+            expires_in=sessions.lifetime,
+            account=found.name,
+            role=found.role,
+        )
 
     @app.get(
         "/auth/whoami",
@@ -907,6 +952,11 @@ if __name__ == "__main__":
         help="YAML file with the SHA-256 hashes of the admin and reader tokens",
     )
     parser.add_argument(
+        "--login-file",
+        default="config/api-accounts.yaml",
+        help="YAML file with the usernames and passwords for POST /auth/login",
+    )
+    parser.add_argument(
         "--audit-log",
         default="logs/audit.log",
         help="JSON Lines file that records every API request",
@@ -933,7 +983,7 @@ if __name__ == "__main__":
             print(f"    {name}: {token}")
         raise SystemExit(0)
     try:
-        load_accounts(args.token_file)
+        load_credentials(args.token_file, args.login_file)
     except AuthConfigError as exc:
         raise SystemExit(f"[!] {exc}")
     uvicorn.run(
@@ -943,6 +993,7 @@ if __name__ == "__main__":
             ipv4_underlay=args.underlay == "ipv4",
             network_factory=OpenFlowNetwork if args.network_mode == "openflow" else Network,
             token_file=args.token_file,
+            login_file=args.login_file,
             audit_log=args.audit_log,
         ),
         host=args.host,

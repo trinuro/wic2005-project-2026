@@ -6,7 +6,8 @@
 !config/
 !config/intent.yaml.example
 !config/api-tokens.yaml.example
+!config/api-accounts.yaml
 !config/intent-c3.yaml
 !tests/
 !tests/*.py
-!docs/evidence/openapi.json
+!docs/evidence/c4/openapi.json

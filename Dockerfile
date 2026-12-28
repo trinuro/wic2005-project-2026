@@ -13,6 +13,6 @@ COPY YANG/ YANG/
 COPY config/ config/
 COPY *.py ./
 COPY tests/ tests/
-COPY docs/evidence/openapi.json docs/evidence/openapi.json
+COPY docs/evidence/c4/openapi.json docs/evidence/c4/openapi.json
 RUN cp config/intent.yaml.example config/intent.yaml && python main.py --verify
 CMD ["python", "api.py"]
