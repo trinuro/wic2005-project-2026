@@ -1,0 +1,14 @@
+# Shared TEST logins for POST /auth/login. These passwords are public in git:
+# change them before using the API for anything other than local testing.
+#
+# To add a user, copy a block below, change the three values, restart the API:
+#   alice:                  <- username (must be unique)
+#     role: admin           <- admin (every endpoint) or read (GET only)
+#     password: "secret"    <- keep the quotes
+accounts:
+  admin:
+    role: admin
+    password: "admin"
+  reader:
+    role: read
+    password: "reader"

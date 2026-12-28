@@ -4,7 +4,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
@@ -50,6 +50,13 @@ READ_ENDPOINTS = [
 ]
 
 
+LOGINS = """
+accounts:
+  admin: {role: admin, password: "admin-password"}
+  reader: {role: read, password: "reader-password"}
+"""
+
+
 def accounts():
     return {
         "admin": make_account("admin", "admin", ADMIN_TOKEN),
@@ -88,8 +95,11 @@ class AuthEndpointTests(unittest.TestCase):
             "teras:acls": [],
         }
 
+        login_file = Path(self.tempdir.name) / "logins"
+        login_file.write_text(LOGINS, encoding="utf-8")
         context = TestClient(
             create_app(
+                login_file=str(login_file),
                 pipeline_factory=lambda *a, **k: self.pipeline,
                 intent_directory=self.tempdir.name,
                 accounts=accounts(),
@@ -105,6 +115,59 @@ class AuthEndpointTests(unittest.TestCase):
 
     def test_health_is_public(self):
         self.assertEqual(self.client.get("/health").status_code, 200)
+
+    def login(self, username, password):
+        return self.client.post(
+            "/auth/login", json={"username": username, "password": password}
+        )
+
+    def test_login_token_has_the_role_of_the_account(self):
+        for name, role, plan_status in (("admin", "admin", 201), ("reader", "read", 403)):
+            with self.subTest(name=name):
+                response = self.login(name, f"{name}-password")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                body = response.json()
+                self.assertEqual((body["account"], body["role"]), (name, role))
+                self.assertEqual((body["token_type"], body["expires_in"]), ("bearer", 3600))
+                headers = bearer(body["access_token"])
+                self.assertEqual(
+                    self.client.get("/verification", headers=headers).status_code, 200
+                )
+                self.assertEqual(
+                    self.client.post("/plans", headers=headers).status_code, plan_status
+                )
+
+    def test_bad_logins_are_rejected_alike(self):
+        for name, password in (
+            ("admin", "wrong"), ("admin", ""), ("nobody", ""), ("admin", "reader-password"),
+        ):
+            with self.subTest(name=name, password=password):
+                response = self.login(name, password)
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.json(), {"detail": "Wrong username or password"})
+
+    def test_login_token_expires(self):
+        with patch("api_auth.monotonic", return_value=1000.0) as clock:
+            token = self.login("admin", "admin-password").json()["access_token"]
+            clock.return_value = 4599.0
+            self.assertEqual(
+                self.client.get("/verification", headers=bearer(token)).status_code, 200
+            )
+            clock.return_value = 4600.0
+            self.assertEqual(
+                self.client.get("/verification", headers=bearer(token)).status_code, 401
+            )
+
+    def test_login_is_audited_without_secrets(self):
+        token = self.login("admin", "admin-password").json()["access_token"]
+        self.login("mistyped-name", "guessed-password")
+        good, bad = self.audit_entries()
+        self.assertEqual((good["account"], good["outcome"]), ("admin", "allowed"))
+        self.assertEqual((bad["account"], bad["reason"]), ("anonymous", "invalid login"))
+        text = self.audit_path.read_text(encoding="utf-8")
+        for secret in (token, "admin-password", "mistyped-name", "guessed-password"):
+            self.assertNotIn(secret, text)
 
     def test_missing_token_is_rejected(self):
         response = self.client.get("/verification")
@@ -140,6 +203,7 @@ class AuthEndpointTests(unittest.TestCase):
             endpoints(reader["allowed"]),
             {
                 ("GET", "/health"),
+                ("POST", "/auth/login"),
                 ("GET", "/auth/whoami"),
                 ("GET", "/intents"),
                 ("GET", "/plans/{plan_id}"),
@@ -306,10 +370,11 @@ class StartupTests(unittest.TestCase):
         self.addCleanup(self.tempdir.cleanup)
         self.factory = Mock()
 
-    def make_app(self, token_file):
+    def make_app(self, token_file, login_file="missing-logins.yaml"):
         return create_app(
             pipeline_factory=self.factory,
             token_file=token_file,
+            login_file=login_file,
             audit_log=str(Path(self.tempdir.name) / "audit.log"),
         )
 
@@ -318,6 +383,32 @@ class StartupTests(unittest.TestCase):
         with self.assertRaises(AuthConfigError):
             with TestClient(app):
                 pass
+        self.factory.assert_not_called()
+
+    def test_shared_login_file_starts_the_api_without_tokens(self):
+        self.factory.return_value.intent = {}
+        login_file = Path(__file__).resolve().parents[1] / "config" / "api-accounts.yaml"
+        app = self.make_app(str(Path(self.tempdir.name) / "missing.yaml"), str(login_file))
+        with TestClient(app) as client:
+            response = client.post(
+                "/auth/login", json={"username": "admin", "password": "admin"}
+            )
+        self.assertEqual(response.json()["role"], "admin")
+
+    def test_broken_login_file_stops_startup(self):
+        path = Path(self.tempdir.name) / "logins.yaml"
+        for text in (
+            "accounts: {}",
+            "accounts: {admin: {role: admin}}",
+            "accounts: {admin: {role: boss, password: x}}",
+            "accounts: {reader: {role: read, password: x}}",
+        ):
+            with self.subTest(text=text):
+                path.write_text(text, encoding="utf-8")
+                app = self.make_app(str(Path(self.tempdir.name) / "missing.yaml"), str(path))
+                with self.assertRaises(AuthConfigError):
+                    with TestClient(app):
+                        pass
         self.factory.assert_not_called()
 
     def test_generated_token_file_starts_the_api(self):

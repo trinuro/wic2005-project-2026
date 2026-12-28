@@ -268,6 +268,7 @@ class ApiTests(unittest.TestCase):
                 Path(__file__).resolve().parents[1]
                 / "docs"
                 / "evidence"
+                / "c4"
                 / "openapi.json"
             ).read_text(encoding="utf-8")
         )

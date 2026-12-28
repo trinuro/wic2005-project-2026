@@ -283,6 +283,6 @@ application, and runtime verification over HTTP. It calls the same
 `ChangePipeline` as the CLI rather than exposing raw Docker or pyroute2
 operations. FastAPI serves interactive documentation at `/docs` and an
 OpenAPI document at `/openapi.json`; the generated schema is also checked in
-at [evidence/openapi.json](evidence/openapi.json). The development server binds to
+at [evidence/c4/openapi.json](evidence/c4/openapi.json). The development server binds to
 localhost by default and has no authentication, so it must not be exposed to an
 untrusted network. For full endpoint details, see [api.md](api.md).

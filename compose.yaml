@@ -15,6 +15,7 @@ services:
       - runtime:/app/config
       - audit:/app/logs
       - ${TERAS_INTENT:-./config/intent.yaml.example}:/app/config/intent.yaml:ro
+      - ./config/api-accounts.yaml:/app/config/api-accounts.yaml:ro
       - logs:/var/log/teras
 
   alloy:

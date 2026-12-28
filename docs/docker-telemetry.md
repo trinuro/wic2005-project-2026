@@ -28,21 +28,25 @@ teras_compose build teras-api
 
 ## API authentication
 
-For a fresh deployment, generate the admin and reader tokens once.
+No setup is needed. Compose mounts `config/api-accounts.yaml`, which has the
+shared test logins `admin`/`admin` and `reader`/`reader`. Once the API is
+running, log in to get a token that lasts one hour.
 
 ```bash
-teras_compose run --rm --no-deps teras-api python api.py --create-tokens
+curl -sS -X POST http://127.0.0.1:8000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin"}'
 ```
 
-Save both tokens privately. They are displayed only once.
-Skip this step if the runtime volume already contains valid credentials.
+These passwords are public in git. Change them before any real use, then
+recreate the API container, which can tear down a running topology.
 
-Only token hashes are stored in `/app/config/api-tokens.yaml` within
-the persistent runtime volume. Never commit real credentials.
+Tokens from `python api.py --create-tokens` still work. Their hashes stay in
+`/app/config/api-tokens.yaml` within the persistent runtime volume.
 
 | Role | Permissions |
 |---|---|
-| Anonymous | GET /health |
+| Anonymous | GET /health, POST /auth/login |
 | Reader | Read-only network operations |
 | Admin | All operations, including plan approval and audit access |
 
@@ -51,7 +55,7 @@ persistent volume. Alloy does not collect this audit log.
 
 Grafana login credentials are independent of API tokens.
 
-Start the services after creating the credentials.
+Start the services.
 
 ```bash
 teras_compose up -d
@@ -64,7 +68,7 @@ The image includes the project's pinned Python dependencies, the IETF modules in
 ## Preview, review and apply
 
 Creating and applying plans requires administrator privileges.
-Enter the admin token in the same Bash session.
+Log in as `admin` and enter the `access_token` in the same Bash session.
 
 ```bash
 read -rsp 'Admin token > ' TERAS_ADMIN_TOKEN
@@ -133,9 +137,9 @@ Look for DOWN, requested, UP and restored in chronological order. If the port re
 
 ### API authentication troubleshooting
 
-- HTTP 401 indicates a missing or invalid API token.
+- HTTP 401 indicates a wrong login, or a missing, invalid or expired token. Log in again.
 - HTTP 403 indicates insufficient permissions or an unapproved plan.
-- If the API fails to start, check the token file and audit log permissions.
+- If the API fails to start, check the login file, token file and audit log permissions.
 - Use the same Compose project to retain credentials and audit records.
 - Removing persistent volumes will also remove stored credentials and audit history.
 

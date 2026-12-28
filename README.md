@@ -68,13 +68,22 @@ For all flags, modes, and workflows, see [docs/cli.md](docs/cli.md).
 Use [`api.py`](api.py) to drive the safe C4 change pipeline (`ChangePipeline`) over HTTP for scripts and automation:
 
 ```bash
-# Once: create the admin and read-only tokens (printed once, only hashes are saved)
-.env/bin/python api.py --create-tokens
-
 sudo .env/bin/python api.py --intent-file config/intent.yaml
 ```
 
-Every endpoint except `/health` needs `Authorization: Bearer <token>`. The
+Log in with the shared test account to get a token that lasts one hour:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin"}'
+```
+
+The logins (`admin`/`admin` and `reader`/`reader`) are in
+[`config/api-accounts.yaml`](config/api-accounts.yaml). They are public test
+passwords: change them before any real use.
+
+Every endpoint except `/health` and `/auth/login` needs `Authorization: Bearer <token>`. The
 `admin` token can do everything; the `reader` token can only read (GET). Every
 request is recorded in `logs/audit.log`.
 
@@ -86,7 +95,7 @@ By default it listens on `127.0.0.1:8000` (interactive Swagger UI at <http://127
 Typical workflow from another terminal:
 
 ```bash
-ADMIN='<admin token>'; READER='<reader token>'
+ADMIN='<access_token from the admin login>'; READER='<access_token from the reader login>'
 curl -sS -X POST http://127.0.0.1:8000/plans -H "Authorization: Bearer $ADMIN"
 curl -sS -X POST http://127.0.0.1:8000/plans/PLAN_ID/apply \
   -H "Authorization: Bearer $ADMIN" \
@@ -111,6 +120,6 @@ For full endpoint specifications, status codes, options, and examples, see [docs
   - [OpenFlow SDN Architecture & Flow Table Guide](docs/openflow.md)
   - [One-Page Design Overview](docs/index.html)
 - **Reference & Evidence**
-  - [OpenAPI Schema Snapshot](docs/evidence/openapi.json)
+  - [OpenAPI Schema Snapshot](docs/evidence/c4/openapi.json)
   - [YANG Module Setup](YANG/README.md)
   - [Architecture Decision Records](docs/adr/)
