@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from api import create_app
 from api_auth import make_account
 from change_pipeline import ApplyResult, ChangePlan, VerificationResult
-from telemetry import Logs, NetworkTelemetry
+from telemetry import Logs, NetworkTelemetry, record_canary, record_canary_health, record_canary_rollback
 
 
 class TelemetryTests(unittest.TestCase):
@@ -174,3 +174,73 @@ class TelemetryTests(unittest.TestCase):
         with self.client("") as client:
             self.assertEqual(client.get("/health").status_code, 200)
         self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_canary_events_and_health_are_written_to_existing_telemetry_streams(self):
+        record_canary(self.logs, {
+            "kind": "canary", "time": "ignored", "host": "csnet-PC1", "peer": "csnet-PC2",
+            "tenant": "csnet", "state": "degraded", "guard_blocked": True,
+        })
+        record_canary_health(self.logs, {"hosts": {
+            "csnet-PC1": {"host": "csnet-PC1", "peer": "csnet-PC2", "tenant": "csnet",
+                           "state": "healthy", "failures": 0},
+        }})
+        record_canary_rollback(self.logs, {"attempted": True, "succeeded": True})
+        events = self.rows("events")
+        self.assertEqual([row["kind"] for row in events], ["canary", "canary_rollback"])
+        self.assertEqual(events[0]["host"], "csnet-PC1")
+        self.assertEqual(events[0]["value"], 0)
+        self.assertTrue(events[0]["guard_blocked"])
+        self.assertEqual(events[1]["value"], 1)
+        health = self.rows("network")[0]
+        self.assertEqual((health["kind"], health["host"], health["value"]), ("canary_health", "csnet-PC1", 1))
+
+    def test_api_canary_alert_is_also_sent_to_telemetry(self):
+        with self.client(self.directory) as client:
+            event = {
+                "kind": "canary", "time": "ignored", "host": "csnet-PC1",
+                "peer": "csnet-PC2", "tenant": "csnet", "previous": "healthy",
+                "state": "degraded", "error": "timeout", "guard_blocked": True,
+            }
+            with patch("builtins.print"):
+                client.app.state.canary.alert(event)
+            client.app.state.canary.sample({"hosts": {
+                "csnet-PC1": {"host": "csnet-PC1", "peer": "csnet-PC2",
+                              "tenant": "csnet", "state": "degraded", "failures": 2},
+            }})
+        events = [row for row in self.rows("events") if row["kind"] == "canary"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["host"], "csnet-PC1")
+        health = [row for row in self.rows("network") if row["kind"] == "canary_health"]
+        self.assertEqual(health[0]["value"], 0)
+        self.assertIn("canary", self.audit.read_text())
+
+    def test_api_rollback_is_also_sent_to_telemetry(self):
+        from change_pipeline import Change
+
+        with self.client(self.directory) as client:
+            state = client.app.state
+            state.intent_versions["new"] = {"path": "new", "intent": {"new": True}}
+            state.active_intent_id = "new"
+            state.network_built = True
+            state.canary.check = Mock(side_effect=[
+                {"state": "healthy"}, {"state": "degraded"}, {"state": "healthy"},
+            ])
+            self.pipeline.verify.return_value = VerificationResult(matches=True)
+            self.pipeline.plan.side_effect = [ChangePlan([Change("create", "x", None, {})]), ChangePlan()]
+            plan = client.post("/plans").json()["plan_id"]
+            response = client.post(f"/plans/{plan}/apply", json={"approved": True})
+            self.assertEqual(response.status_code, 503)
+        events = [row for row in self.rows("events") if row["kind"] == "canary_rollback"]
+        self.assertEqual(len(events), 1)
+        self.assertTrue(events[0]["succeeded"])
+
+    def test_network_dashboard_has_canary_health_alerts_and_rollback(self):
+        root = Path(__file__).resolve().parents[1]
+        dashboard = json.loads((root / "observability/grafana/dashboards/teras-network.json").read_text())
+        panels = {panel["title"]: panel for panel in dashboard["panels"]}
+        self.assertIn("kind=\"canary_health\"", panels["Live canary health"]["targets"][0]["expr"])
+        self.assertIn("kind=\"canary\"", panels["Canary alerts"]["targets"][0]["expr"])
+        self.assertIn("kind=\"canary_rollback\"", panels["Canary rollback outcomes"]["targets"][0]["expr"])
+        alloy = (root / "observability/config.alloy").read_text()
+        self.assertIn('host = "host"', alloy)
+        self.assertIn('tenant = "tenant"', alloy)

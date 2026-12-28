@@ -1,11 +1,13 @@
 import argparse
 import hashlib
+import ipaddress
 import json
 import socket
 import threading
 import traceback
 import re
 from copy import deepcopy
+from dataclasses import asdict
 
 import docker
 import pyroute2
@@ -66,6 +68,7 @@ class OpenFlowNetwork(Network):
         self._intent_config = deepcopy(self.config)
         self._flow_lock = threading.Lock()
         self._link_monitor: OpenFlowLinkMonitor | None = None
+        self._build_error: Exception | None = None
 
     def build_static(self, ipv4_underlay: bool = True, *, acl_mode: str | None = None) -> bool:
         raise RuntimeError(
@@ -241,15 +244,25 @@ class OpenFlowNetwork(Network):
     @staticmethod
     def _policy_spec(config: dict) -> dict:
         connections = config["teras:connections"]
+        hosts = {
+            host["name"] for tenant in config.get("teras:tenants", [])
+            for host in tenant.get("hosts", [])
+        }
+        host_links = []
+        for item in connections.get("host-to-switch", []):
+            src, dst = item["src"], item["dst"]
+            if src in hosts:
+                host_links.append({"src": src, "dst": dst})
+            elif dst in hosts:
+                host_links.append({"src": dst, "dst": src})
+            else:
+                host_links.append({"src": src, "dst": dst})
         return {
             "switch-to-switch": [
                 {"src": item["src"], "dst": item["dst"]}
                 for item in connections.get("switch-to-switch", [])
             ],
-            "host-to-switch": [
-                {"src": item["src"], "dst": item["dst"]}
-                for item in connections.get("host-to-switch", [])
-            ],
+            "host-to-switch": host_links,
             "acls": sorted(
                 (
                     {
@@ -291,6 +304,65 @@ class OpenFlowNetwork(Network):
 
     def set_intent_config(self, intent: dict) -> None:
         self._intent_config = deepcopy(intent)
+
+    def _desired_host_interfaces(self) -> dict:
+        config = self.config
+        hosts = {
+            host["name"]: host
+            for tenant in config.get("teras:tenants", [])
+            for host in tenant.get("hosts", [])
+        }
+        connections = config["teras:connections"]
+        result = {}
+        offset = len(connections.get("switch-to-switch", []))
+        for index, link in enumerate(connections.get("host-to-switch", []), start=offset):
+            src, dst = link["src"], link["dst"]
+            host = src if src in hosts else dst if dst in hosts else None
+            if host is None:
+                continue
+            addresses = hosts[host]
+            result[host] = {
+                "interface": f"v{index}-{host}",
+                "up": True,
+                "ipv4": [str(ipaddress.ip_interface(addresses["ipv4_address"]))],
+                "ipv6": [str(ipaddress.ip_interface(addresses["ipv6_address"]))],
+            }
+        return result
+
+    def _observed_host_interfaces(self, containers: dict, expected: dict) -> dict:
+        observed = {}
+        for host, specification in expected.items():
+            container = containers.get(host)
+            if container is None or container.status != "running":
+                observed[host] = None
+                continue
+            ipr = self._namespace(host)
+            try:
+                link = self._link_by_name(ipr, specification["interface"])
+                if link is None:
+                    observed[host] = None
+                    continue
+                addresses = {"ipv4": set(), "ipv6": set()}
+                for value in self._interface_addresses(ipr, link):
+                    address = ipaddress.ip_interface(value)
+                    if not address.ip.is_loopback and not address.ip.is_link_local:
+                        addresses[f"ipv{address.version}"].add(str(address))
+                observed[host] = {
+                    "interface": specification["interface"],
+                    "up": bool(link.get("flags", 0) & 1),
+                    "ipv4": sorted(addresses["ipv4"]),
+                    "ipv6": sorted(addresses["ipv6"]),
+                }
+            finally:
+                ipr.close()
+        return observed
+
+    @staticmethod
+    def _same_topology(desired: dict, runtime: dict) -> bool:
+        return all(
+            desired.get(key) == runtime.get(key)
+            for key in ("switch-to-switch", "host-to-switch")
+        )
 
     @staticmethod
     def _flow_hash(flows: list[dict]) -> str:
@@ -358,7 +430,13 @@ class OpenFlowNetwork(Network):
     def desired_snapshot(self):
         from change_pipeline import NetworkSnapshot
 
-        policy = self._runtime_policy_spec()
+        policy = self._policy_spec(self.config)
+        policy["host_interfaces"] = self._desired_host_interfaces()
+        resources = {"openflow-policy:current": policy}
+        if self._openflow_build_started and self.config.get("teras:connections", {}).get("host-to-switch"):
+            resources["flood-protection:current"] = {
+                "settings": asdict(flood_guard.read_settings(self.config)), "installed": True,
+            }
         if self._openflow_build_started:
             policy["containers"] = {
                 name: "running"
@@ -377,13 +455,14 @@ class OpenFlowNetwork(Network):
                     }
                 )
             }
-            policy["flow_hash"] = self._flow_hash(
-                self.controller.compile_flows(
-                    self.config,
-                    self.switch_to_dpid,
+            if self._same_topology(policy, self._runtime_policy_spec()):
+                policy["flow_hash"] = self._flow_hash(
+                    self.controller.compile_flows(
+                        self.config,
+                        self.switch_to_dpid,
+                    )
                 )
-            )
-        return NetworkSnapshot({"openflow-policy:current": policy})
+        return NetworkSnapshot(resources)
 
     def observe_state(self):
         from change_pipeline import NetworkSnapshot
@@ -391,7 +470,7 @@ class OpenFlowNetwork(Network):
         if not self._openflow_build_started:
             return NetworkSnapshot()
 
-        policy = self._policy_spec(self.config)
+        policy = self._runtime_policy_spec()
         containers = {
             container.name: container
             for container in self.client.containers.list(
@@ -413,13 +492,24 @@ class OpenFlowNetwork(Network):
             for name in sorted(expected_names)
             if name in containers
         }
-        try:
-            policy["flow_hash"] = self._flow_hash(self.controller.get_app_flows())
-        except (docker.errors.APIError, RuntimeError):
-            policy["_drifted"] = True
-        return NetworkSnapshot({"openflow-policy:current": policy})
+        policy["host_interfaces"] = self._observed_host_interfaces(
+            containers, self._desired_host_interfaces()
+        )
+        if self._same_topology(self._policy_spec(self.config), policy):
+            try:
+                policy["flow_hash"] = self._flow_hash(self.controller.get_app_flows())
+            except (docker.errors.APIError, RuntimeError):
+                policy["_drifted"] = True
+        resources = {"openflow-policy:current": policy}
+        if self.config.get("teras:connections", {}).get("host-to-switch"):
+            resources["flood-protection:current"] = self._flood_snapshot()
+        return NetworkSnapshot(resources)
 
     def apply_change(self, change):
+        if change.resource == "flood-protection:current":
+            if change.action != "delete":
+                self._install_flood_guard("openflow")
+            return
         if change.resource != "openflow-policy:current":
             raise ValueError(f"Unsupported OpenFlow resource: {change.resource}")
         if change.action == "create":
@@ -434,9 +524,19 @@ class OpenFlowNetwork(Network):
                 ):
                     self.rebuild_openflow()
                 else:
-                    self.reconcile_openflow()
+                    expected = self._desired_host_interfaces()
+                    containers = {
+                        container.name: container
+                        for container in self.client.containers.list(
+                            all=True, filters={"label": "teras.mode=openflow"}
+                        )
+                    }
+                    if self._observed_host_interfaces(containers, expected) != expected:
+                        self.rebuild_openflow()
+                    else:
+                        self.reconcile_openflow()
             elif not self.build_openflow():
-                raise RuntimeError("Failed to build OpenFlow network.")
+                raise RuntimeError(f"Failed to build OpenFlow network: {getattr(self, '_build_error', None)}")
             return
         if change.action == "delete":
             return
@@ -445,8 +545,9 @@ class OpenFlowNetwork(Network):
 
         before = change.before or {}
         after = change.after or {}
-        if before.get("switch-to-switch") != after.get("switch-to-switch") or (
-            before.get("host-to-switch") != after.get("host-to-switch")
+        if (
+            not self._same_topology(before, after)
+            or before.get("host_interfaces") != after.get("host_interfaces")
         ):
             self.rebuild_openflow()
             return
@@ -461,7 +562,7 @@ class OpenFlowNetwork(Network):
         self._runtime_acls = []
         self.switch_to_dpid.clear()
         if not self.build_openflow():
-            raise RuntimeError("Failed to rebuild OpenFlow network.")
+            raise RuntimeError(f"Failed to rebuild OpenFlow network: {self._build_error}")
 
     def _configure_ovs_switches(self) -> None:
         devices = self.config["teras:underlay"]["devices"]
@@ -654,7 +755,7 @@ class OpenFlowNetwork(Network):
             switch_pid = switch_container.attrs["State"]["Pid"]
             host_pid = host_container.attrs["State"]["Pid"]
             if not switch_pid or not host_pid:
-                raise RuntimeError(f"Both {host_device} and {switch_device} must be running.")
+                raise RuntimeError(f"Cannot wire {host_device} to {switch_device}: both containers must be running (PIDs: {host_pid}, {switch_pid}).")
 
             switch_veth_name = f"v{index}-{switch_device}"
             host_veth_name = f"v{index}-{host_device}"
@@ -740,11 +841,11 @@ class OpenFlowNetwork(Network):
     def build_openflow(self) -> bool:
         """Build the OpenFlow-managed topology and install ONOS forwarding + ACL flows."""
         config = self.config
+        attempted = False
+        self._build_error = None
         try:
             if config["docker_containers"]:
                 raise RuntimeError("This Network already has containers. Use a fresh instance.")
-
-            self._openflow_build_started = True
 
             switch_to_switch = [
                 [conn["src"], conn["dst"]]
@@ -759,6 +860,7 @@ class OpenFlowNetwork(Network):
                 config["teras:underlay"]["devices"], switch_to_switch
             )
 
+            attempted = True
             self.controller.start()
             self.setup()
             if len(config["docker_containers"]) != len(config["container_names"]):
@@ -766,10 +868,23 @@ class OpenFlowNetwork(Network):
 
             self._configure_ovs_switches()
             next_idx = self._configure_of_s2s_veth(switch_to_switch)
-            self._configure_of_h2s_veth(host_to_switch, next_idx)
+            if self._configure_of_h2s_veth(host_to_switch, next_idx) is None:
+                raise RuntimeError("Could not configure OpenFlow host interfaces.")
+            hosts = {
+                host["name"] for tenant in config["teras:tenants"] for host in tenant["hosts"]
+            }
+            expected_hosts = {
+                src if src in hosts else dst for src, dst in host_to_switch
+            }
+            wired_hosts = {
+                item["host"] for item in config["teras:connections"].get("h2s_detailed", [])
+            }
+            if expected_hosts != wired_hosts:
+                raise RuntimeError(f"OpenFlow host interfaces not wired: {sorted(expected_hosts - wired_hosts)}")
 
             # C6: nftables on each host's link blocks floods, not OpenFlow rules.
-            self.flood_guard = flood_guard.install(config, self.client, "openflow")
+            if host_to_switch:
+                self._install_flood_guard("openflow")
 
             with self._flow_lock:
                 self.controller.sync_flows(config, self.switch_to_dpid)
@@ -784,10 +899,41 @@ class OpenFlowNetwork(Network):
             )
             self._link_monitor.start()
             self.dump_running_config()
+            self._openflow_build_started = True
             return True
         except Exception as exc:
+            self._build_error = exc
+            self._openflow_build_started = False
             traceback.print_exception(exc)
+            if attempted:
+                self._cleanup_failed_build()
             return False
+
+    def _cleanup_failed_build(self) -> None:
+        if self._link_monitor is not None:
+            self._link_monitor.stop()
+            self._link_monitor = None
+        if self.flood_guard is not None:
+            self.flood_guard.stop()
+            self.flood_guard = None
+        for container in self.config.get("docker_containers", []):
+            try:
+                container.stop(timeout=10)
+            except docker.errors.NotFound:
+                pass
+            except docker.errors.APIError as exc:
+                print(f"[!] Failed to clean up OpenFlow container: {exc}")
+        if getattr(self.controller, "container", None) is not None:
+            self.controller.stop()
+        self.config["docker_containers"] = []
+        self.config["container_names"] = []
+        for field in ("s2s_detailed", "h2s_detailed", "switch-to-controller"):
+            self.config["teras:connections"].pop(field, None)
+        self.switch_to_dpid.clear()
+
+    def reset_runtime(self):
+        self._openflow_build_started = False
+        self._cleanup_failed_build()
 
     def reconcile_openflow(self) -> int:
         """Recompute and reinstall OpenFlow rules after runtime config/ACL updates."""

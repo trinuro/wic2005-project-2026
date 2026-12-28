@@ -91,3 +91,7 @@ round-trip min/avg/max = 1.638/2.902/4.167 ms
 - The flood from `grab-PC1` was detected and blocked automatically, without any manual step.
 - While blocked, `grab-PC1` could not reach `grab-PC2`.
 - After 60 seconds the block expired by itself, and normal traffic worked again.
+
+The subsequent [C4 curveball evidence](../curveball/curveball-evidence.md) tests
+short busy/quiet versus sustained excess with scaled limits, a separate
+canary, and independent health checks for hosts sharing `10.16.0.1`.

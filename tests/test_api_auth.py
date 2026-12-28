@@ -28,13 +28,17 @@ WRITE_ENDPOINTS = [
     ("post", "/intents", {"intent": {}}),
     ("post", "/acls", {"name": "a", "src": "PC1", "dst": "PC2", "action": "block"}),
     ("delete", "/acls/a", None),
+    ("post", "/tenants/tenant/hosts", {"name": "PC2", "ipv4_address": "10.0.0.2/24", "ipv6_address": "fd00::2/64", "switch": "S1"}),
     ("delete", "/tenants/tenant/hosts/PC1", None),
     ("get", "/audit", None),
+    ("post", "/health/canary/check", None),
 ]
 READ_ENDPOINTS = [
     "/auth/whoami",
     "/intents",
     "/verification",
+    "/health/flood-protection",
+    "/health/canary",
     "/config",
     "/config/underlay",
     "/config/devices",
@@ -75,6 +79,8 @@ class AuthEndpointTests(unittest.TestCase):
         self.audit_path = Path(self.tempdir.name) / "logs" / "audit.log"
         self.pipeline = Mock()
         self.pipeline.intent = {"teras:acls": []}
+        self.pipeline.network.flood_guard = Mock()
+        self.pipeline.network.flood_guard.status.return_value = {"installed": True, "hosts": {}, "errors": {}}
         change = Change("create", "container:S1", None, {"name": "S1"})
         self.pipeline.plan.return_value = ChangePlan([change])
         self.pipeline.apply.return_value = ApplyResult([change])
@@ -208,6 +214,8 @@ class AuthEndpointTests(unittest.TestCase):
                 ("GET", "/intents"),
                 ("GET", "/plans/{plan_id}"),
                 ("GET", "/verification"),
+                ("GET", "/health/flood-protection"),
+                ("GET", "/health/canary"),
                 ("GET", "/config"),
                 ("GET", "/config/underlay"),
                 ("GET", "/config/devices"),
@@ -230,8 +238,10 @@ class AuthEndpointTests(unittest.TestCase):
                 ("POST", "/intents"),
                 ("POST", "/acls"),
                 ("DELETE", "/acls/{name}"),
+                ("POST", "/tenants/{tenant}/hosts"),
                 ("DELETE", "/tenants/{tenant}/hosts/{host}"),
                 ("GET", "/audit"),
+                ("POST", "/health/canary/check"),
             },
         )
         for entry in reader["denied"]:

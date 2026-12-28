@@ -452,6 +452,13 @@ module teras {
 			default "100";
 			description "Extra requests allowed in a short spike. nftables does not accept 0.";
 		}
+		leaf sustained-seconds {
+			type uint32 {
+				range "1..60";
+			}
+			default "2";
+			description "How long excess new requests must continue before a host is blocked; a one-second quiet gap resets this window.";
+		}
 		leaf block-seconds {
 			type uint32 {
 				range "5..3600";

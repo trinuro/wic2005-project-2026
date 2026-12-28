@@ -62,10 +62,14 @@ class SettingsTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / "config" / "intent.yaml.example"
         intent = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertTrue(verify(intent, ".env"))
-        for leaf in ("burst", "packets-per-second", "block-seconds"):
+        for leaf in ("burst", "packets-per-second", "block-seconds", "sustained-seconds"):
             with self.subTest(leaf=leaf):
                 bad = {**intent["teras:flood-protection"], leaf: 0}
                 self.assertFalse(verify({**intent, "teras:flood-protection": bad}, ".env"))
+
+    def test_sustained_window_defaults_and_is_configurable(self):
+        self.assertEqual(flood_guard.read_settings(config()).sustained_seconds, 2)
+        self.assertEqual(flood_guard.read_settings(config(**{"sustained-seconds": 4})).sustained_seconds, 4)
 
 
 class RulesetTests(unittest.TestCase):
@@ -97,9 +101,41 @@ class RulesetTests(unittest.TestCase):
         self.assertNotIn("echo-reply", rules)
         self.assertIn("tcp flags & (syn | ack) == syn", rules)
 
+    def test_sustained_state_permits_short_excess_but_blocks_continuing_excess(self):
+        rules = render_ruleset(build_targets(config(), "static")[0], Settings(7, 8, 9, 2))
+        self.assertIn("set suspect", rules)
+        self.assertIn("set grace", rules)
+        self.assertIn("timeout 1s", rules)
+        self.assertIn("timeout 2s", rules)
+        self.assertIn("iifname @suspect iifname != @grace add @blocked", rules)
+        self.assertIn("iifname != @suspect update @grace", rules)
+        self.assertIn("iifname != @blocked update @suspect", rules)
+        self.assertIn("timeout 10s", rules)
+        self.assertIn("iifname @blocked update @rate", rules)
+        self.assertIn("counter name excess_0", rules)
+        self.assertNotIn("limit rate over 7/second burst 8 packets } add @blocked", rules)
+
     def test_missing_host_links_are_an_error(self):
         with self.assertRaises(FloodGuardError):
             build_targets({"teras:connections": {}}, "static")
+
+    def test_static_c4_can_derive_targets_before_runtime_details_exist(self):
+        intent = {
+            "teras:tenants": [{
+                "name": "csnet", "hosts": [{
+                    "name": "PC1", "ipv4_address": "10.16.0.1/24",
+                    "ipv6_address": "fd00::1/64",
+                }],
+            }],
+            "teras:connections": {
+                "switch-to-switch": [{"src": "S1", "dst": "S2"}],
+                "host-to-switch": [{"src": "PC1", "dst": "S1"}],
+            },
+        }
+        targets = build_targets(intent, "static")
+        self.assertEqual(targets[0].container, "S1")
+        self.assertEqual(targets[0].ports[0].interface, "v1-S1")
+        self.assertEqual(targets[0].ports[0].tenant, "csnet")
 
 
 class InstallTests(unittest.TestCase):
@@ -120,6 +156,15 @@ class InstallTests(unittest.TestCase):
                 flood_guard.install(config(), self.client(), "openflow")
         with self.assertRaisesRegex(FloodGuardError, "not running"):
             flood_guard.install(config(), self.client(pid=0), "static")
+
+    def test_static_falls_back_to_host_egress_when_kernel_lacks_bridge_nft(self):
+        with patch("flood_guard._nft", side_effect=[
+            FloodGuardError("Operation not supported"), "", "", "",
+        ]) as nft:
+            guard = flood_guard.install(config(), self.client(), "static")
+        self.assertEqual(nft.call_count, 4)
+        self.assertTrue(all(target.family == "netdev" for target in guard.targets))
+        self.assertEqual(set(guard.pids), {"csnet-PC1", "grab-PC1", "csnet-PC2"})
 
 
 class MonitorTests(unittest.TestCase):
@@ -149,6 +194,22 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(len(self.poll(0, error)), 1)
         self.assertEqual(self.poll(1, error), [])
         self.assertIn("readable again", self.poll(2, state())[0])
+
+    def test_status_tracks_shared_ip_hosts_by_interface_and_reports_missing_tables(self):
+        targets = build_targets(config(), "static")
+        guard = FloodGuard(targets, {"S1": 42, "S2": 43}, Settings())
+        with patch("flood_guard._nft", side_effect=[
+            state(["v3-S1"], requests_0=8, excess_0=3, dropped_0=1),
+            FloodGuardError("missing"),
+        ]):
+            status = guard.status()
+        self.assertFalse(status["installed"])
+        self.assertTrue(status["hosts"]["csnet-PC1"]["blocked"])
+        self.assertFalse(status["hosts"]["grab-PC1"]["blocked"])
+        self.assertEqual(status["hosts"]["csnet-PC1"]["excess"], 3)
+        self.assertEqual(status["hosts"]["grab-PC1"]["ipv4"], "10.16.0.1")
+        self.assertFalse(status["hosts"]["csnet-PC2"]["available"])
+        self.assertEqual(status["errors"], {"S2": "missing"})
 
 
 if __name__ == "__main__":

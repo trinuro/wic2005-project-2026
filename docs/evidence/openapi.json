@@ -73,6 +73,119 @@
         "x-required-roles": []
       }
     },
+    "/health/flood-protection": {
+      "get": {
+        "tags": [
+          "service"
+        ],
+        "summary": "Read live per-host flood protection and health",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "flood_health_health_flood_protection_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
+          "503": {
+            "description": "Flood protection is not installed or readable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/health/canary": {
+      "get": {
+        "tags": [
+          "service"
+        ],
+        "summary": "Read live canary health and transition alerts",
+        "description": "**Required role:** Admin or reader.",
+        "operationId": "canary_health_health_canary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
+          "503": {
+            "description": "Live canary health is degraded"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin",
+          "read"
+        ]
+      }
+    },
+    "/health/canary/check": {
+      "post": {
+        "tags": [
+          "service"
+        ],
+        "summary": "Immediately run the live canary checks",
+        "description": "**Required role:** Admin only.",
+        "operationId": "check_canary_health_canary_check_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          },
+          "503": {
+            "description": "Live canary health is degraded"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "x-required-roles": [
+          "admin"
+        ]
+      }
+    },
     "/auth/whoami": {
       "get": {
         "tags": [
@@ -1095,6 +1208,75 @@
         ]
       }
     },
+    "/tenants/{tenant}/hosts": {
+      "post": {
+        "tags": [
+          "intent"
+        ],
+        "summary": "Create a host on a tenant and create a plan",
+        "description": "**Required role:** Admin only.",
+        "operationId": "create_host_tenants__tenant__hosts_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostChangeResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The identical host already exists; no change"
+          },
+          "404": {
+            "description": "Tenant not found"
+          },
+          "409": {
+            "description": "Host name or link exists with different details"
+          },
+          "422": {
+            "description": "Invalid host, addresses or switch"
+          },
+          "401": {
+            "description": "Missing or invalid API token"
+          },
+          "403": {
+            "description": "This account's role cannot use this endpoint"
+          }
+        },
+        "x-required-roles": [
+          "admin"
+        ]
+      }
+    },
     "/tenants/{tenant}/hosts/{host}": {
       "delete": {
         "tags": [
@@ -1279,6 +1461,12 @@
           "409": {
             "description": "Runtime changed after the plan was created"
           },
+          "500": {
+            "description": "Network apply failed"
+          },
+          "503": {
+            "description": "Canary failed after apply; rollback was attempted when possible"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1412,6 +1600,18 @@
           },
           "verification": {
             "$ref": "#/components/schemas/VerificationResponse"
+          },
+          "canary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canary"
           }
         },
         "type": "object",
@@ -1530,6 +1730,37 @@
           "plan"
         ],
         "title": "HostChangeResponse"
+      },
+      "HostRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 10,
+            "minLength": 2,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+            "title": "Name"
+          },
+          "ipv4_address": {
+            "type": "string",
+            "title": "Ipv4 Address"
+          },
+          "ipv6_address": {
+            "type": "string",
+            "title": "Ipv6 Address"
+          },
+          "switch": {
+            "type": "string",
+            "title": "Switch"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "ipv4_address",
+          "ipv6_address",
+          "switch"
+        ],
+        "title": "HostRequest"
       },
       "IntentRequest": {
         "properties": {

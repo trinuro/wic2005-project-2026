@@ -10,4 +10,4 @@
 !config/intent-c3.yaml
 !tests/
 !tests/*.py
-!docs/evidence/c4/openapi.json
+!docs/evidence/openapi.json

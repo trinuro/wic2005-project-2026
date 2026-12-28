@@ -711,16 +711,13 @@ class Network:
         if not config:
             print("[+] Network was not initialized.")
             return
+        guard = getattr(self, "flood_guard", None)
+        if guard is not None:
+            guard.stop()
         print("[+] Removing containers...")
         containers = {
             container.id: container for container in config["docker_containers"]
         }
-        # Leave C4 containers alone when a static run ends.
-        if not self._static_build_started:
-            managed_containers = self.client.containers.list(
-                all=True, filters={"label": "teras.managed=true"}
-            )
-            containers.update({container.id: container for container in managed_containers})
         try:
             # Stopping Docker containers leaves the OVS bridge on the host.
             if self.access_control:
@@ -730,6 +727,13 @@ class Network:
             asyncio.run(self._shutdown_all(list(containers.values())))
 
         print(f"[+] Successfully removed the network")
+
+    def reset_runtime(self):
+        self.shutdown()
+        self.config["docker_containers"] = []
+        self.config["container_names"] = []
+        for field in ("s2s_detailed", "h2s_detailed", "switch-to-controller"):
+            self.config.get("teras:connections", {}).pop(field, None)
 
     def build_static(self, ipv4_underlay: bool = True, *, acl_mode: str | None = None) -> bool:
         """Build the topology, returning whether it is ready for probes or monitoring."""
@@ -797,6 +801,32 @@ class Network:
     @staticmethod
     def _resource_alias(resource: str) -> str:
         return f"teras-managed:{resource}"
+
+    def desired_snapshot(self):
+        from change_pipeline import NetworkSnapshot, build_desired_state
+        from flood_guard import read_settings
+        from dataclasses import asdict
+
+        snapshot = build_desired_state(self.config)
+        if self.config.get("teras:connections", {}).get("host-to-switch"):
+            snapshot.resources["flood-protection:current"] = {
+                "settings": asdict(read_settings(self.config)), "installed": True,
+            }
+        return snapshot
+
+    def _flood_snapshot(self) -> dict:
+        if getattr(self, "flood_guard", None) is None:
+            return {"installed": False}
+        status = self.flood_guard.status()
+        return {"installed": status["installed"], "settings": status["settings"]}
+
+    def _install_flood_guard(self, mode: str):
+        import flood_guard
+
+        if self.flood_guard is not None:
+            self.flood_guard.stop()
+        self.flood_guard = flood_guard.install(self.config, self.client, mode)
+        self.flood_guard.start()
 
     def _namespace(self, container_name: str):
         container = self.client.containers.get(container_name)
@@ -885,7 +915,7 @@ class Network:
                 ipr.close()
 
         for resource, specification in desired.resources.items():
-            if resource.startswith(("container:", "route:")):
+            if resource.startswith(("container:", "route:", "flood-protection:")):
                 continue
             for container_name, interface_name in self._resource_endpoints(
                 resource, specification
@@ -1091,6 +1121,11 @@ class Network:
                     "name": container.name,
                     "kind": container.labels.get("teras.kind", "unknown"),
                 }
+
+        if self.config.get("teras:connections", {}).get("host-to-switch"):
+            guard = getattr(self, "flood_guard", None)
+            if guard is not None:
+                actual["flood-protection:current"] = self._flood_snapshot()
 
         return NetworkSnapshot(resources=actual)
 
@@ -1319,6 +1354,10 @@ class Network:
         """Apply one resource change through Docker and pyroute2 APIs."""
         if change.action not in ("create", "update", "delete"):
             raise ValueError(f"Unsupported change action: {change.action}")
+        if change.resource == "flood-protection:current":
+            if change.action != "delete":
+                self._install_flood_guard("static")
+            return
         if change.action == "delete":
             self._delete_resource(change.resource, change.before or {})
             return

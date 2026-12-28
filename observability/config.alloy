@@ -11,7 +11,7 @@ loki.source.file "teras" {
 
 loki.process "teras" {
   stage.json {
-    expressions = {ts = "timestamp", kind = "kind", switch = "switch", iface = "interface"}
+    expressions = {ts = "timestamp", kind = "kind", switch = "switch", iface = "interface", host = "host", tenant = "tenant"}
   }
   stage.timestamp {
     source = "ts"
@@ -19,7 +19,7 @@ loki.process "teras" {
   }
   // Keep counts, paths, timestamps and request IDs out of the index.
   stage.labels {
-    values = {kind = "", switch = "", iface = ""}
+    values = {kind = "", switch = "", iface = "", host = "", tenant = ""}
   }
   forward_to = [loki.write.local.receiver]
 }

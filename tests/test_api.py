@@ -3,9 +3,11 @@ import json
 import threading
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import yaml
 from fastapi.testclient import TestClient
 
 from api import create_app
@@ -35,6 +37,7 @@ class ApiTests(unittest.TestCase):
         self.addCleanup(self.tempdir.cleanup)
         self.pipeline = Mock()
         self.pipeline.network = Mock()
+        self.pipeline.network.flood_guard = None
         self.pipeline.intent = {
             "teras:underlay": {"devices": []},
             "teras:tenants": [],
@@ -122,6 +125,24 @@ class ApiTests(unittest.TestCase):
         self.client = self.client_context.__enter__()
         self.addCleanup(self.client_context.__exit__, None, None, None)
 
+    def valid_host_intent(self):
+        intent = yaml.safe_load(
+            (Path(__file__).resolve().parents[1] / "config" / "intent.yaml.example").read_text()
+        )
+        intent.pop("teras:flood-protection", None)
+        self.pipeline.intent = intent
+        self.client.app.state.intent_versions["current"]["intent"] = deepcopy(intent)
+        return intent
+
+    def host_payload(self, **overrides):
+        return {
+            "name": "csnet-PC4",
+            "ipv4_address": "10.16.0.4/24",
+            "ipv6_address": "fd00:2616::4/64",
+            "switch": "S2",
+            **overrides,
+        }
+
     def test_create_and_fetch_plan(self):
         response = self.client.post("/plans")
         self.assertEqual(response.status_code, 201)
@@ -179,6 +200,44 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["detail"], "Plan is stale")
 
+    def test_apply_surfaces_runtime_failure(self):
+        self.pipeline.apply.side_effect = RuntimeError("Failed to build OpenFlow network: host interface missing")
+        plan_id = self.client.post("/plans").json()["plan_id"]
+        response = self.client.post(f"/plans/{plan_id}/apply", json={"approved": True})
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("host interface missing", response.json()["detail"])
+
+    def test_canary_failure_rolls_back_to_last_applied_intent(self):
+        from unittest.mock import Mock
+
+        self.client.app.state.intent_versions["new"] = {"path": "new", "intent": {"new": True}}
+        self.client.app.state.active_intent_id = "new"
+        self.client.app.state.network_built = True
+        self.client.app.state.canary.check = Mock(side_effect=[
+            {"state": "healthy"}, {"state": "degraded"}, {"state": "healthy"},
+        ])
+        self.pipeline.plan.side_effect = [ChangePlan([Change("create", "x", None, {})]), ChangePlan()]
+        plan = self.client.post("/plans").json()["plan_id"]
+        response = self.client.post(f"/plans/{plan}/apply", json={"approved": True})
+        self.assertEqual(response.status_code, 503)
+        self.assertTrue(response.json()["detail"]["rollback"]["succeeded"])
+        self.assertEqual(self.client.app.state.active_intent_id, "current")
+        self.pipeline.replace_intent.assert_called_once()
+
+    def test_canary_does_not_rollback_preexisting_failure(self):
+        self.client.app.state.network_built = True
+        self.client.app.state.canary.check = Mock(return_value={"state": "degraded"})
+        plan = self.client.post("/plans").json()["plan_id"]
+        response = self.client.post(f"/plans/{plan}/apply", json={"approved": True})
+        self.assertEqual(response.status_code, 200)
+        self.pipeline.replace_intent.assert_not_called()
+
+    def test_canary_health_reader_endpoint(self):
+        self.client.app.state.canary.status = Mock(return_value={"state": "healthy", "hosts": {}, "alerts": []})
+        response = self.client.get("/health/canary")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["state"], "healthy")
+
     def test_verification_endpoint_returns_drift_details(self):
         self.pipeline.verify.return_value = VerificationResult(
             matches=False,
@@ -199,6 +258,18 @@ class ApiTests(unittest.TestCase):
             response.json()["differences"][0]["resource"],
             "vxlan:csnet:S1",
         )
+
+    def test_flood_health_reports_missing_guard_and_per_host_state(self):
+        response = self.client.get("/health/flood-protection")
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(response.json()["installed"])
+        self.pipeline.network.flood_guard = Mock()
+        self.pipeline.network.flood_guard.status.return_value = {
+            "installed": True, "hosts": {"csnet-PC1": {"blocked": False}}, "errors": {},
+        }
+        response = self.client.get("/health/flood-protection")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["hosts"]["csnet-PC1"]["blocked"])
 
     def test_running_config_read_endpoints(self):
         self.assertEqual(self.client.get("/config").status_code, 200)
@@ -268,7 +339,6 @@ class ApiTests(unittest.TestCase):
                 Path(__file__).resolve().parents[1]
                 / "docs"
                 / "evidence"
-                / "c4"
                 / "openapi.json"
             ).read_text(encoding="utf-8")
         )
@@ -542,6 +612,98 @@ class ApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 404)
         self.pipeline.replace_intent.assert_not_called()
+
+    def test_create_host_validates_saves_links_and_returns_a_plan(self):
+        original = self.valid_host_intent()
+        response = self.client.post("/tenants/csnet/hosts", json=self.host_payload())
+
+        self.assertEqual(response.status_code, 201)
+        result = response.json()
+        self.assertTrue(result["changed"])
+        self.assertTrue(Path(result["intent"]["path"]).exists())
+        updated = result["intent"]["intent"]
+        self.assertEqual(updated["teras:tenants"][0]["hosts"][-1], {
+            "name": "csnet-PC4", "ipv4_address": "10.16.0.4/24",
+            "ipv6_address": "fd00:2616::4/64",
+        })
+        self.assertEqual(updated["teras:connections"]["host-to-switch"][-1],
+                         {"src": "csnet-PC4", "dst": "S2"})
+        self.assertEqual(updated["teras:acls"], original["teras:acls"])
+        self.assertEqual(updated["teras:tenants"][1:], original["teras:tenants"][1:])
+        self.assertEqual(result["plan"]["changes"][0]["resource"], "container:S1")
+        self.pipeline.replace_intent.assert_called_once()
+        self.pipeline.apply.assert_not_called()
+        applied = self.client.post(
+            f"/plans/{result['plan']['plan_id']}/apply", json={"approved": True}
+        )
+        self.assertEqual(applied.status_code, 200)
+        self.pipeline.apply.assert_called_once()
+
+    def test_create_identical_host_is_no_op_without_new_file(self):
+        self.valid_host_intent()
+        first = self.client.post("/tenants/csnet/hosts", json=self.host_payload()).json()
+        self.pipeline.plan.return_value = ChangePlan()
+        second = self.client.post("/tenants/csnet/hosts", json=self.host_payload(switch="S2"))
+
+        self.assertEqual(second.status_code, 200)
+        self.assertFalse(second.json()["changed"])
+        self.assertEqual(second.json()["intent"]["intent_id"], first["intent"]["intent_id"])
+        self.assertTrue(second.json()["plan"]["no_changes"])
+        self.assertEqual(len(list(Path(self.tempdir.name).glob("*.yaml"))), 1)
+        self.pipeline.replace_intent.assert_called_once()
+        applied = self.client.post(
+            f"/plans/{second.json()['plan']['plan_id']}/apply", json={"approved": True}
+        )
+        self.assertEqual(applied.status_code, 200)
+        self.assertEqual(applied.json()["applied"], [])
+        self.pipeline.apply.assert_not_called()
+
+    def test_existing_host_with_reversed_link_is_also_an_idempotent_no_op(self):
+        intent = self.valid_host_intent()
+        link = intent["teras:connections"]["host-to-switch"][0]
+        link["src"], link["dst"] = link["dst"], link["src"]
+        self.client.app.state.intent_versions["current"]["intent"] = deepcopy(intent)
+        response = self.client.post("/tenants/csnet/hosts", json=self.host_payload(
+            name="csnet-PC1", ipv4_address="10.16.0.1/24",
+            ipv6_address="fd00:2616::1/64", switch="S1",
+        ))
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["changed"])
+        self.assertTrue(response.json()["plan"]["no_changes"])
+        self.pipeline.replace_intent.assert_not_called()
+
+    def test_create_host_rejects_unknown_tenant_switch_and_invalid_input(self):
+        self.valid_host_intent()
+        for path, payload in (
+            ("/tenants/missing/hosts", self.host_payload()),
+            ("/tenants/csnet/hosts", self.host_payload(switch="missing")),
+            ("/tenants/csnet/hosts", self.host_payload(ipv4_address="fd00::4/64")),
+            ("/tenants/csnet/hosts", self.host_payload(ipv6_address="10.16.0.4/24")),
+            ("/tenants/csnet/hosts", self.host_payload(ipv4_address="10.17.0.4/24")),
+            ("/tenants/csnet/hosts", self.host_payload(ipv4_address="10.16.0.1/24")),
+            ("/tenants/csnet/hosts", self.host_payload(name="invalid/name")),
+            ("/tenants/csnet/hosts", {"name": "PC4"}),
+        ):
+            with self.subTest(path=path, payload=payload):
+                response = self.client.post(path, json=payload)
+                self.assertEqual(response.status_code, 404 if "missing/hosts" in path else 422)
+        self.pipeline.replace_intent.assert_not_called()
+        self.assertEqual(list(Path(self.tempdir.name).glob("*.yaml")), [])
+
+    def test_create_host_rejects_global_name_and_conflicting_details(self):
+        self.valid_host_intent()
+        for payload in (
+            self.host_payload(name="csnet-PC1"),
+            self.host_payload(name="grab-PC1"),
+            self.host_payload(name="S1"),
+        ):
+            response = self.client.post("/tenants/csnet/hosts", json=payload)
+            self.assertEqual(response.status_code, 409)
+        response = self.client.post("/tenants/csnet/hosts", json=self.host_payload())
+        self.assertEqual(response.status_code, 201)
+        response = self.client.post("/tenants/csnet/hosts", json=self.host_payload(switch="S3"))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(len(list(Path(self.tempdir.name).glob("*.yaml"))), 1)
 
     def test_synchronous_network_lifecycle_runs_off_event_loop(self):
         pipeline = Mock()

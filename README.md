@@ -106,6 +106,9 @@ curl -sS http://127.0.0.1:8000/verification -H "Authorization: Bearer $READER"
 
 For full endpoint specifications, status codes, options, and examples, see [docs/api.md](docs/api.md).
 
+The live API runs a canary alongside the managed network and reports per-host
+health and alerts. See the [curveball decision](docs/adr/c4-curveball.md).
+
 ---
 
 ## Documentation
@@ -120,6 +123,7 @@ For full endpoint specifications, status codes, options, and examples, see [docs
   - [OpenFlow SDN Architecture & Flow Table Guide](docs/openflow.md)
   - [One-Page Design Overview](docs/index.html)
 - **Reference & Evidence**
-  - [OpenAPI Schema Snapshot](docs/evidence/c4/openapi.json)
+  - [OpenAPI Schema Snapshot](docs/evidence/openapi.json)
+  - [Curveball Implementation](docs/evidence/curveball/curveball-implementation.md)
   - [YANG Module Setup](YANG/README.md)
   - [Architecture Decision Records](docs/adr/)
