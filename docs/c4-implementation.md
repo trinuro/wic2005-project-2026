@@ -86,7 +86,7 @@ endpoints. Tokens are stored as SHA-256 hashes, and every request is written to
 an owner-only audit log. Do not expose the server to an untrusted network
 without TLS and suitable authentication controls.
 
-See [api.md](api.md) for full endpoint documentation and [evidence/openapi.json](evidence/openapi.json) for the checked-in OpenAPI schema.
+See [api.md](api.md) for full endpoint documentation and [evidence/c4/openapi.json](evidence/c4/openapi.json) for the checked-in OpenAPI schema.
 
 ### Using the API with curl
 

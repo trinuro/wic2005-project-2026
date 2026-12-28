@@ -5,10 +5,15 @@ Two roles exist:
 - ``admin`` can call every endpoint, including ones that change the network.
 - ``read`` can only call endpoints that look at state (GET).
 
-Clients send ``Authorization: Bearer <token>``. Only the SHA-256 hash of each
-token is stored, in a YAML file kept out of git (see
-``config/api-tokens.yaml.example``). If that file is missing or broken, the
-API refuses to start, so it never runs without authentication.
+Clients send ``Authorization: Bearer <token>``. A token comes from either:
+
+- ``POST /auth/login``, using a username and password from
+  ``config/api-accounts.yaml``. It expires, and is lost when the API restarts.
+- ``python api.py --create-tokens``. Only the SHA-256 hash is stored, in a YAML
+  file kept out of git (see ``config/api-tokens.yaml.example``).
+
+If neither file provides an admin, or either file is broken, the API refuses to
+start, so it never runs without authentication.
 
 Every request is written as one JSON line to an audit log: who called, what,
 from where, and whether it was allowed. Tokens are never written to the log.
@@ -38,11 +43,12 @@ ROLES = ("admin", "read")
 AUDIT_SCOPE_KEY = "teras.audit"
 # Swagger UI and the schema are public and would flood the log.
 UNAUDITED_PATHS = ("/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json")
+SESSION_SECONDS = 3600
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
 class AuthConfigError(RuntimeError):
-    """The token file is missing or invalid."""
+    """The token or login file is missing or invalid."""
 
 
 @dataclass(frozen=True)
@@ -92,6 +98,85 @@ def load_accounts(path: str) -> dict[str, Account]:
 
     validate_accounts(accounts)
     return accounts
+
+
+@dataclass(frozen=True)
+class Login:
+    name: str
+    role: str
+    password: str
+
+
+def load_logins(path: str) -> dict[str, Login]:
+    """Read the username/password file. A missing file means no logins."""
+    try:
+        with open(path, encoding="utf-8") as stream:
+            document = yaml.safe_load(stream) or {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise AuthConfigError(f"Cannot read login file {path}: {exc}") from exc
+
+    entries = document.get("accounts") if isinstance(document, dict) else None
+    if not isinstance(entries, dict) or not entries:
+        raise AuthConfigError(f"Login file {path} has no 'accounts' section")
+
+    logins: dict[str, Login] = {}
+    for name, entry in entries.items():
+        if not isinstance(entry, dict):
+            raise AuthConfigError(f"Login {name!r} in {path} must be a mapping")
+        role, password = entry.get("role"), entry.get("password")
+        if role not in ROLES:
+            raise AuthConfigError(f"Login {name!r} has role {role!r}; use one of {ROLES}")
+        if not isinstance(password, str) or not password:
+            raise AuthConfigError(f"Login {name!r} needs a password in quotes")
+        logins[str(name)] = Login(name=str(name), role=role, password=password)
+    return logins
+
+
+def load_credentials(
+    token_file: str, login_file: str
+) -> tuple[dict[str, Account], dict[str, Login]]:
+    """Load both files. Raise AuthConfigError unless one of them has an admin."""
+    logins = load_logins(login_file)
+    has_admin = any(login.role == "admin" for login in logins.values())
+    if has_admin and not os.path.lexists(token_file):
+        return {}, logins
+    return load_accounts(token_file), logins
+
+
+def check_login(logins: dict[str, Login], username: str, password: str) -> Login | None:
+    """Return the login if the username and password match."""
+    login = logins.get(username)
+    expected = login.password if login else ""
+    matches = hmac.compare_digest(
+        hash_token(password).encode(), hash_token(expected).encode()
+    )
+    return login if login and matches else None
+
+
+class SessionStore:
+    """Tokens issued by POST /auth/login. Only their hashes are kept, in memory."""
+
+    def __init__(self, lifetime: int = SESSION_SECONDS):
+        self.lifetime = lifetime
+        self._sessions: dict[str, tuple[Account, float]] = {}
+
+    def create(self, login: Login) -> str:
+        now = monotonic()
+        self._sessions = {
+            digest: session
+            for digest, session in self._sessions.items()
+            if session[1] > now
+        }
+        token = secrets.token_urlsafe(32)
+        account = make_account(login.name, login.role, token)
+        self._sessions[account.token_sha256] = (account, now + self.lifetime)
+        return token
+
+    def authenticate(self, token: str) -> Account | None:
+        account, expires = self._sessions.get(hash_token(token), (None, 0.0))
+        return account if monotonic() < expires else None
 
 
 def validate_accounts(accounts: dict[str, Account]) -> None:
@@ -146,7 +231,7 @@ def add_audit_detail(request: Request, **detail: Any) -> None:
 
 bearer_scheme = HTTPBearer(
     auto_error=False,
-    description="API token for the admin or reader account",
+    description="Token from POST /auth/login or --create-tokens",
 )
 
 
@@ -165,7 +250,10 @@ def require_role(*roles: str):
             record["outcome"] = "unauthenticated"
             record["reason"] = "missing token"
             raise unauthorized
-        account = authenticate(request.app.state.accounts, credentials.credentials)
+        token = credentials.credentials
+        account = authenticate(
+            request.app.state.accounts, token
+        ) or request.app.state.sessions.authenticate(token)
         if account is None:
             record["outcome"] = "unauthenticated"
             record["reason"] = "invalid token"

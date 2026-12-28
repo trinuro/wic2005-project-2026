@@ -7,7 +7,7 @@
 - Stale plans are rejected with `409 Conflict` if runtime state changed between planning and applying.
 - Runtime state is re-verified against intent after applying changes.
 - It does **not** expose raw Docker or `pyroute2` operations.
-- Every endpoint except `/health` requires an API token, with an `admin` (read/write) and a `reader` (read-only) account, and every request is audited (see [Authentication & Auditing](#authentication--auditing)).
+- Every endpoint except `/health` and `/auth/login` requires an API token, with an `admin` (read/write) and a `reader` (read-only) account, and every request is audited (see [Authentication & Auditing](#authentication--auditing)).
 
 For interactive terminal usage, see the [CLI Guide (`main.py`)](cli.md).
 
@@ -15,13 +15,7 @@ For interactive terminal usage, see the [CLI Guide (`main.py`)](cli.md).
 
 ## Starting the Server
 
-Create the API tokens once (see [Authentication & Auditing](#authentication--auditing)):
-
-```bash
-.env/bin/python api.py --create-tokens
-```
-
-Then run `api.py` with privileges sufficient for Docker and cross-namespace Netlink operations:
+No token setup is needed: clients use [`POST /auth/login`](#post-authlogin). Run `api.py` with privileges sufficient for Docker and cross-namespace Netlink operations:
 
 ```bash
 sudo .env/bin/python api.py --intent-file config/intent.yaml
@@ -38,6 +32,7 @@ sudo .env/bin/python api.py --intent-file config/intent.yaml
 | `--underlay` | Underlay IP family (`ipv4` or `ipv6`) for VXLAN VTEP bindings in static mode. | `ipv4` |
 | `--network-mode` | C4 backend: `openflow` or `static`. | `openflow` |
 | `--token-file` | YAML file with the SHA-256 hashes of the API tokens. | `config/api-tokens.yaml` |
+| `--login-file` | YAML file with the usernames and passwords for `POST /auth/login`. | `config/api-accounts.yaml` |
 | `--audit-log` | JSON Lines file that records every request. | `logs/audit.log` |
 | `--create-tokens` | Create new `admin` and `reader` tokens, print them once, and exit. | — |
 | `--force` | With `--create-tokens`, replace an existing token file. | — |
@@ -48,7 +43,7 @@ sudo .env/bin/python api.py --intent-file config/intent.yaml
 
 - **Startup & Shutdown**: During FastAPI lifespan startup, the server initializes `ChangePipeline` (validating intent and building the desired snapshot). When the server stops (`Ctrl+C` / `SIGTERM`), lifespan cleanup calls `pipeline.network.shutdown()` to stop and remove all managed containers.
 - **Thread Safety**: All synchronous Docker/`pyroute2` calls run on a dedicated single-worker `ThreadPoolExecutor` serialized behind an `asyncio.Lock` so `pyroute2` never blocks FastAPI's event loop.
-- **Security**: The API binds to `127.0.0.1` by default and requires a bearer token on every endpoint except `/health`. It does not provide TLS: tokens travel in plain text, so do not bind it to a public or untrusted interface (`0.0.0.0`) without a TLS reverse proxy in front of it.
+- **Security**: The API binds to `127.0.0.1` by default and requires a bearer token on every endpoint except `/health` and `/auth/login`. It does not provide TLS: passwords and tokens travel in plain text, so do not bind it to a public or untrusted interface (`0.0.0.0`) without a TLS reverse proxy in front of it.
 
 ---
 
@@ -62,13 +57,21 @@ Code: [`api_auth.py`](../api_auth.py).
 | --- | --- | --- |
 | `admin` | `admin` | Every endpoint, including `POST /plans`, `POST /plans/{id}/apply`, `POST /intents`, `POST /acls`, `DELETE /acls/{name}` and `GET /audit` |
 | `reader` | `read` | `GET /auth/whoami`, `GET /intents`, `GET /plans/{id}`, `GET /verification`, and all `GET /config...` endpoints |
-| (no token) | — | `GET /health`, `/docs`, `/openapi.json` |
+| (no token) | — | `GET /health`, `POST /auth/login`, `/docs`, `/openapi.json` |
 
 `POST /plans` is admin-only because it can switch the active intent (`?intent_id=`).
 
 Clients send the token as `Authorization: Bearer <token>`. A missing or wrong token returns **401** (with `WWW-Authenticate: Bearer`); a valid `reader` token on an admin endpoint returns **403**.
 
-### Creating tokens
+### Logging in
+
+`POST /auth/login` accepts the logins in [`config/api-accounts.yaml`](../config/api-accounts.yaml): `admin`/`admin` and `reader`/`reader`. The file is committed so the whole team shares them. **They are plain-text test passwords**: change them before any real use. Restart the API after editing the file.
+
+Login tokens last one hour and are kept only in memory, so restarting the API ends them.
+
+### Creating long-lived tokens (optional)
+
+Use this for scripts that need a token which does not expire.
 
 ```bash
 .env/bin/python api.py --create-tokens            # refuses to overwrite an existing file
@@ -77,7 +80,7 @@ Clients send the token as `Authorization: Bearer <token>`. A missing or wrong to
 
 The two tokens are printed **once**. Only their SHA-256 hashes are written to `config/api-tokens.yaml` (mode `0600`, gitignored; format in [`config/api-tokens.yaml.example`](../config/api-tokens.yaml.example)). Tokens are compared in constant time.
 
-The API **fails closed**: if the token file is missing or invalid, or the audit log cannot be written, it refuses to start, before any Docker or Netlink work.
+The API **fails closed**: if neither file provides an admin account, if either file is invalid, or if the audit log cannot be written, it refuses to start, before any Docker or Netlink work.
 
 ### Audit log
 
@@ -93,7 +96,7 @@ Every request (except `/docs` and `/openapi.json`) is appended as one JSON line 
 | `outcome` | Meaning |
 | --- | --- |
 | `public` | Endpoint needs no token (`/health`) |
-| `unauthenticated` | Missing or invalid token (`reason` says which); `account` is `anonymous` |
+| `unauthenticated` | Missing or invalid token, or a failed login (`reason` says which); `account` is `anonymous` |
 | `denied` | Valid token, but its role cannot use the endpoint |
 | `allowed` | Valid token and role; `status` shows what the endpoint returned |
 
@@ -107,12 +110,12 @@ To read it: `GET /audit?limit=N` (admin only, newest last, 1–1000, default 100
 
 When the server is running:
 
-- **Swagger UI**: <http://127.0.0.1:8000/docs>. Every endpoint has a badge with the role it needs. Click **Authorize** and paste a token: a banner then shows the account, its role and lists what it can and cannot do (from `GET /auth/whoami`), and each endpoint is marked **✓ You can use this** or **🔒 Admin only** (locked ones are dimmed). A wrong token shows **Token rejected (401)**; **Logout** clears it. The page code is in [`api_docs.py`](../api_docs.py).
+- **Swagger UI**: <http://127.0.0.1:8000/docs>. Every endpoint has a badge with the role it needs. Run `POST /auth/login`, then click **Authorize** and paste the `access_token`: a banner then shows the account, its role and lists what it can and cannot do (from `GET /auth/whoami`), and each endpoint is marked **✓ You can use this** or **🔒 Admin only** (locked ones are dimmed). A wrong token shows **Token rejected (401)**; **Logout** clears it. The page code is in [`api_docs.py`](../api_docs.py).
 - **OpenAPI 3.1 JSON**: <http://127.0.0.1:8000/openapi.json>
 
 Each operation in the schema carries `x-required-roles` (`[]` = no token, `["admin"]`, or `["admin", "read"]`) and a **Required role** line in its description.
 
-A generated snapshot of the OpenAPI specification (`Teras Hub Network Change API`, v`1.0.0`) is tracked at [evidence/openapi.json](evidence/openapi.json).
+A generated snapshot of the OpenAPI specification (`Teras Hub Network Change API`, v`1.0.0`) is tracked at [evidence/c4/openapi.json](evidence/c4/openapi.json).
 
 ---
 
@@ -123,6 +126,19 @@ A generated snapshot of the OpenAPI specification (`Teras Hub Network Change API
 Check whether the API service is running. No token needed.
 
 - **200 OK**: `{"status": "ok"}`
+
+### `POST /auth/login`
+
+Exchange a username and password for a token. No token needed.
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin"}'
+```
+
+- **200 OK** (`LoginResponse`): `{"access_token": "...", "token_type": "bearer", "expires_in": 3600, "account": "admin", "role": "admin"}`
+- **401 Unauthorized**: wrong username or password.
 
 ### `GET /auth/whoami`
 

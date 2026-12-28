@@ -69,8 +69,8 @@ _SCRIPT = """
 
   function signedOut() {
     current = null;
-    banner("<h3>Not signed in</h3>Click <b>Authorize</b> and paste the admin or reader API " +
-      "token to see your role. Only <code>GET /health</code> works without a token.", "");
+    banner("<h3>Not signed in</h3>Run <code>POST /auth/login</code> below, copy the " +
+      "<code>access_token</code>, then click <b>Authorize</b> and paste it.", "");
     markEndpoints();
   }
 
@@ -91,7 +91,7 @@ _SCRIPT = """
     }
     if (!response.ok) {
       current = null;
-      banner("<h3>Token rejected (" + response.status + ")</h3>This token is not valid. " +
+      banner("<h3>Token rejected (" + response.status + ")</h3>This token is wrong or has expired. " +
         "Click <b>Authorize</b>, then <b>Logout</b>, and paste the correct token.", "rejected");
       markEndpoints();
       return;
