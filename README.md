@@ -107,7 +107,7 @@ curl -sS http://127.0.0.1:8000/verification -H "Authorization: Bearer $READER"
 For full endpoint specifications, status codes, options, and examples, see [docs/api.md](docs/api.md).
 
 The live API runs a canary alongside the managed network and reports per-host
-health and alerts. See the [curveball decision](docs/adr/c4-curveball.md).
+health and alerts. See the [curveball implementation](docs/evidence/curveball/curveball-implementation.md).
 
 ---
 

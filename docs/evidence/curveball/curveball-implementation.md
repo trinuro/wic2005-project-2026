@@ -11,6 +11,14 @@ the window. The normal block duration remains 60 seconds by default.
 Protection stays enabled. It is keyed by each host's interface, not by IP:
 `csnet-PC1`, `grab-PC1`, and `CAM1` share `10.16.0.1` but are isolated.
 
+## Decision
+
+| Option | Outcome |
+| --- | --- |
+| Keep immediate blocking, raise limits globally, or re-enable links | Rejected: short legitimate bursts still fail; disabling protection is unacceptable; a link-up script cannot remove an nft block. |
+| Standalone canary/test network only | Rejected and removed: it does not monitor the running network or protect approved changes. |
+| Kernel sustained detection plus a live API-owned canary and rollback | Chosen: protection stays packet-speed, a live sentinel alerts, and a bad approved change is restored. Tradeoffs: probes add traffic, rollback may rebuild topology, and short malicious bursts can pass. |
+
 ## Live canary
 
 [`canary.py`](../../../canary.py) runs inside `api.py` alongside the real
@@ -58,5 +66,7 @@ chunks from `csnet-PC1` to `csnet-PC2`, waits for acknowledgments, and checks
 the complete payload and SHA-256 checksum. The test also verifies sustained
 excess protection, unaffected peers and rollback after an approved ACL fault.
 
-See [live evidence](curveball-evidence.md), the [curveball ADR](../../adr/c4-curveball.md),
-and the [API guide](../../api.md).
+We initially confused a standalone test network with a live sentinel; that
+code and evidence were removed. The live service now runs inside the API and
+checks the real topology. See [live evidence](curveball-evidence.md) and the
+[API guide](../../api.md).

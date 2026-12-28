@@ -40,7 +40,7 @@ claiming that the bad change was healthy.
 
 ```text
 .env/bin/python -m unittest discover -s tests -v
-Ran 196 tests
+Ran 206 tests
 OK
 
 .env/bin/python main.py --verify -f config/intent.yaml
