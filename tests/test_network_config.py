@@ -115,6 +115,37 @@ class RuntimeObservationTests(unittest.TestCase):
 
         self.assertEqual(snapshot.resources, {})
 
+    def test_shutdown_only_removes_tracked_containers(self):
+        network = Network.__new__(Network)
+        owned = Mock(id="owned")
+        network.config = {"docker_containers": [owned]}
+        network.client = Mock()
+        network.access_control = None
+        network._shutdown_all = Mock()
+        with patch("network.asyncio.run") as run:
+            network.shutdown()
+        network.client.containers.list.assert_not_called()
+        network._shutdown_all.assert_called_once_with([owned])
+        run.assert_called_once()
+
+    def test_static_guard_resource_is_planned_and_applied_without_topology_rebuild(self):
+        intent = minimal_intent()
+        intent["teras:tenants"] = [{
+            "name": "csnet", "vni": 100, "hosts": [{
+                "name": "PC1", "ipv4_address": "10.16.0.1/24",
+                "ipv6_address": "fd00::1/64",
+            }],
+        }]
+        intent["teras:connections"]["host-to-switch"] = [{"src": "PC1", "dst": "S1"}]
+        network = self.network_with_containers([], intent)
+        desired = network.desired_snapshot().resources["flood-protection:current"]
+        self.assertEqual(desired["settings"]["sustained_seconds"], 2)
+        self.assertTrue(desired["installed"])
+        self.assertNotIn("flood-protection:current", network.observe_state().resources)
+        network._install_flood_guard = Mock()
+        network.apply_change(Mock(resource="flood-protection:current", action="update"))
+        network._install_flood_guard.assert_called_once_with("static")
+
     def test_observation_includes_running_labeled_container_only(self):
         switch = SimpleNamespace(
             name="S1",
@@ -577,13 +608,16 @@ class YangAndRunningConfigTests(unittest.TestCase):
             }
         ]
         network.config["teras:connections"]["s2s_detailed"] = [
-            {"src": "S1", "dst": "S2"}
+            {"src": "S1", "dst": "S2"},
+            {"src": "S1", "dst": "S3"},
+            {"src": "S2", "dst": "S3"},
         ]
         network.config["teras:connections"]["h2s_detailed"] = [
             {"host": "csnet-PC1", "switch": "S1"}
         ]
         network._openflow_build_started = True
         network._runtime_acls = deepcopy(network.config["teras:acls"])
+        network._observed_host_interfaces = Mock(return_value=network._desired_host_interfaces())
         network.controller = SimpleNamespace(
             container_name="teras-onos",
             get_app_flows=lambda: [
@@ -656,6 +690,113 @@ class YangAndRunningConfigTests(unittest.TestCase):
                 {"src": "S2", "dst": "S3"},
             ],
         )
+        self.assertEqual(
+            desired.resources["openflow-policy:current"]["switch-to-switch"],
+            [
+                {"src": "S1", "dst": "S2"},
+                {"src": "S1", "dst": "S3"},
+                {"src": "S2", "dst": "S3"},
+            ],
+        )
+
+    def test_openflow_snapshots_keep_intent_and_runtime_topology_separate(self):
+        network = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        network.config = self.sample_intent()
+        network._runtime_acls = []
+        network._openflow_build_started = False
+        desired = network.desired_snapshot().resources["openflow-policy:current"]
+        self.assertEqual(desired["host-to-switch"], [{"src": "csnet-PC1", "dst": "S1"}])
+        self.assertEqual(desired["host_interfaces"]["csnet-PC1"], {
+            "interface": "v3-csnet-PC1", "up": True,
+            "ipv4": ["10.16.0.1/24"], "ipv6": ["fd00:2616::1/64"],
+        })
+        self.assertEqual(network.observe_state().resources, {})
+
+        network._openflow_build_started = True
+        network.config["teras:connections"]["h2s_detailed"] = [
+            {"host": "csnet-PC1", "switch": "S2"}
+        ]
+        network.config["teras:connections"]["s2s_detailed"] = deepcopy(
+            network.config["teras:connections"]["switch-to-switch"]
+        )
+        network.controller = SimpleNamespace(container_name="teras-onos", get_app_flows=Mock())
+        network.client = SimpleNamespace(containers=SimpleNamespace(list=lambda **kwargs: []))
+        network._observed_host_interfaces = Mock(return_value={"csnet-PC1": None})
+        desired = network.desired_snapshot().resources["openflow-policy:current"]
+        actual = network.observe_state().resources["openflow-policy:current"]
+        self.assertEqual(desired["host-to-switch"], [{"src": "csnet-PC1", "dst": "S1"}])
+        self.assertEqual(actual["host-to-switch"], [{"src": "csnet-PC1", "dst": "S2"}])
+        self.assertIsNone(actual["host_interfaces"]["csnet-PC1"])
+        network.controller.get_app_flows.assert_not_called()
+
+    def test_openflow_observes_missing_and_changed_host_interfaces(self):
+        network = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        network.config = self.sample_intent()
+        expected = network._desired_host_interfaces()
+        containers = {"csnet-PC1": SimpleNamespace(status="running")}
+        ipr = Mock()
+        network._namespace = Mock(return_value=ipr)
+        network._link_by_name = Mock(return_value=None)
+        self.assertEqual(network._observed_host_interfaces(containers, expected), {"csnet-PC1": None})
+        link = {"index": 7, "flags": 1}
+        network._link_by_name.return_value = link
+        network._interface_addresses = Mock(return_value={
+            "10.16.0.9/24", "fd00:2616::1/64", "fe80::1/64",
+        })
+        self.assertEqual(network._observed_host_interfaces(containers, expected), {
+            "csnet-PC1": {
+                "interface": "v3-csnet-PC1", "up": True,
+                "ipv4": ["10.16.0.9/24"], "ipv6": ["fd00:2616::1/64"],
+            }
+        })
+        link["flags"] = 0
+        self.assertFalse(network._observed_host_interfaces(containers, expected)["csnet-PC1"]["up"])
+        containers["csnet-PC1"].status = "exited"
+        self.assertEqual(network._observed_host_interfaces(containers, expected), {"csnet-PC1": None})
+
+    def test_openflow_interface_drift_rebuilds_but_acl_only_syncs(self):
+        network = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        network.rebuild_openflow = Mock()
+        network.reconcile_openflow = Mock()
+        before = {
+            "switch-to-switch": [], "host-to-switch": [],
+            "host_interfaces": {"PC1": None},
+        }
+        after = {**before, "host_interfaces": {"PC1": {"up": True}}}
+        network.apply_change(Mock(resource="openflow-policy:current", action="update", before=before, after=after))
+        network.rebuild_openflow.assert_called_once_with()
+        network.reconcile_openflow.assert_not_called()
+
+    def test_openflow_failed_host_setup_clears_runtime_and_surfaces_error(self):
+        network = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        network.config = self.sample_intent()
+        network.config["docker_containers"] = []
+        network._openflow_build_started = False
+        network._link_monitor = None
+        network.flood_guard = None
+        network.switch_to_dpid = {}
+        network.controller = Mock()
+        network._validate_switch_connectivity = Mock()
+        network.setup = Mock()
+        network._configure_ovs_switches = Mock()
+        network._configure_of_s2s_veth = Mock(return_value=3)
+        network._configure_of_h2s_veth = Mock(return_value=None)
+        network.config["container_names"] = []
+        with patch("openflow_network.traceback.print_exception"):
+            self.assertFalse(network.build_openflow())
+        self.assertFalse(network._openflow_build_started)
+        self.assertIn("Could not configure OpenFlow host interfaces", str(network._build_error))
+        network.controller.stop.assert_called_once()
+
+    def test_openflow_flood_settings_change_does_not_rebuild(self):
+        network = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        network._install_flood_guard = Mock()
+        network.rebuild_openflow = Mock()
+        network.reconcile_openflow = Mock()
+        network.apply_change(Mock(resource="flood-protection:current", action="update"))
+        network._install_flood_guard.assert_called_once_with("openflow")
+        network.rebuild_openflow.assert_not_called()
+        network.reconcile_openflow.assert_not_called()
 
     def test_openflow_policy_update_reconciles_acl_only(self):
         network = OpenFlowNetwork.__new__(OpenFlowNetwork)

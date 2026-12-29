@@ -27,7 +27,6 @@ def main(args):
                 ipv4_underlay=args.underlay == "ipv4",
             )
             network = pipeline.network
-            print("[!] C6 flood protection is not applied in --reconcile mode.")
             while True:
                 plan = pipeline.plan()
                 print(format_plan(plan))

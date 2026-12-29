@@ -55,8 +55,8 @@ Code: [`api_auth.py`](../api_auth.py).
 
 | Account | Role | Can use |
 | --- | --- | --- |
-| `admin` | `admin` | Every endpoint, including `POST /plans`, `POST /plans/{id}/apply`, `POST /intents`, `POST /acls`, `DELETE /acls/{name}` and `GET /audit` |
-| `reader` | `read` | `GET /auth/whoami`, `GET /intents`, `GET /plans/{id}`, `GET /verification`, and all `GET /config...` endpoints |
+| `admin` | `admin` | Every endpoint, including `POST /plans`, `POST /plans/{id}/apply`, `POST /intents`, `POST /acls`, `DELETE /acls/{name}`, host creation/removal and `GET /audit` |
+| `reader` | `read` | `GET /auth/whoami`, `GET /intents`, `GET /plans/{id}`, `GET /verification`, `GET /health/flood-protection`, `GET /health/canary`, and all `GET /config...` endpoints |
 | (no token) | — | `GET /health`, `POST /auth/login`, `/docs`, `/openapi.json` |
 
 `POST /plans` is admin-only because it can switch the active intent (`?intent_id=`).
@@ -115,7 +115,7 @@ When the server is running:
 
 Each operation in the schema carries `x-required-roles` (`[]` = no token, `["admin"]`, or `["admin", "read"]`) and a **Required role** line in its description.
 
-A generated snapshot of the OpenAPI specification (`Teras Hub Network Change API`, v`1.0.0`) is tracked at [evidence/c4/openapi.json](evidence/c4/openapi.json).
+A generated snapshot of the OpenAPI specification (`Teras Hub Network Change API`, v`1.0.0`) is tracked at [evidence/openapi.json](evidence/openapi.json).
 
 ---
 
@@ -139,6 +139,33 @@ curl -sS -X POST http://127.0.0.1:8000/auth/login \
 
 - **200 OK** (`LoginResponse`): `{"access_token": "...", "token_type": "bearer", "expires_in": 3600, "account": "admin", "role": "admin"}`
 - **401 Unauthorized**: wrong username or password.
+
+### `GET /health/flood-protection`
+
+Reader/admin endpoint: reports live C6 installation and per-host state keyed
+by host name (not just IP), including tenant, switch, interface, addresses,
+blocked state, request/excess/drop counters and table errors. It returns
+**503** when the guard is absent or a table cannot be read. A legitimately
+blocked host does not make the guard itself unhealthy.
+
+### `GET /health/canary`
+
+Reader/admin endpoint: reports live per-host canary state (`waiting`,
+`not_configured`, `healthy`, `checking`, `degraded`), peers, last success,
+failures and recent transition alerts. It returns **503** when degraded.
+The canary runs inside the API alongside the managed network; it does not
+start a duplicate network. With `TERAS_LOG_DIR` enabled, its transitions and
+health samples also appear in the existing Grafana Network overview dashboard.
+
+### `POST /health/canary/check`
+
+Admin-only: immediately probes the configured same-tenant peers and returns
+the same state as `GET /health/canary`.
+
+Approved nonempty plans are checked before and after apply. If a previously
+healthy canary degrades after a change, C4 attempts to restore the last
+successfully applied intent and reports rollback success/failure in a **503**
+response and audit detail. Periodic canary alerts alone do not roll back.
 
 ### `GET /auth/whoami`
 
@@ -203,6 +230,42 @@ and plan.
 
 Remove an ACL, save a new intent version, activate it, and create a plan.
 Deleting a missing ACL is a no-op and returns `changed: false`.
+
+### `POST /tenants/{tenant}/hosts`
+
+Create a host on an existing tenant and connect it to an existing underlay
+switch. This admin-only endpoint validates the complete intent, saves a new
+version, activates it and returns a plan. It does not apply network changes:
+explicitly approve the returned plan through `POST /plans/{plan_id}/apply`.
+
+```bash
+curl -sS -H "$ADMIN" -H 'Content-Type: application/json' \
+  -X POST http://127.0.0.1:8000/tenants/csnet/hosts \
+  -d '{"name":"csnet-PC4","ipv4_address":"10.16.0.4/24","ipv6_address":"fd00:2616::4/64","switch":"S2"}'
+```
+
+All fields are required. The host name is globally unique (2–10 Docker-safe
+characters); addresses need prefixes and must belong to the tenant subnet when
+it is defined, without duplicating another address in that tenant. Different
+tenants may use overlapping addresses. The switch must be an underlay device.
+Existing hosts, links and ACLs are preserved.
+
+- **201 Created**: new intent and plan, `changed: true`.
+- **200 OK**: identical host and connection already exist; `changed: false`,
+  with the active intent and an empty no-op plan (no extra intent file).
+- **404 Not Found**: tenant does not exist.
+- **409 Conflict**: host name belongs to another tenant or a switch, or the
+  existing host/connection differs.
+- **422 Unprocessable Entity**: missing or invalid fields, addresses, or switch;
+  YANG/ACL validation failed.
+
+OpenFlow verification checks that the expected host veth exists, is up and has
+the requested addresses. Hosts use Docker `network="none"`: `lo` plus the
+Teras veth are expected, not `eth0`. Alpine hosts do not necessarily include
+the `ip` command; inspect from the host with
+`nsenter -t "$(docker inspect -f '{{.State.Pid}}' csnet-PC4)" -n ip -br addr`.
+If an approved apply fails at runtime, the API returns **500** with the
+underlying runtime error detail.
 
 ### `DELETE /tenants/{tenant}/hosts/{host}`
 
@@ -376,4 +439,4 @@ curl -sS "${A[@]}" -X POST http://127.0.0.1:8000/plans
 curl -sS "${A[@]}" "http://127.0.0.1:8000/audit?limit=10"
 ```
 
-Recorded live output for this sequence is available in [evidence/c4-evidence.md](evidence/c4-evidence.md).
+Recorded live output for this sequence is available in [evidence/c4/c4-evidence.md](evidence/c4/c4-evidence.md).

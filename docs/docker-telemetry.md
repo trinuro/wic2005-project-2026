@@ -51,7 +51,9 @@ Tokens from `python api.py --create-tokens` still work. Their hashes stay in
 | Admin | All operations, including plan approval and audit access |
 
 The API audit log is stored in `/app/logs/audit.log` using a separate
-persistent volume. Alloy does not collect this audit log.
+persistent volume. Alloy does not collect this audit log. Live canary
+transitions and rollback outcomes are separately written to the telemetry
+events stream, so they can be displayed without exposing the audit log.
 
 Grafana login credentials are independent of API tokens.
 
@@ -94,7 +96,7 @@ teras_api http://127.0.0.1:8000/verification
 unset TERAS_ADMIN_TOKEN
 ```
 
-Check `verification.matches`. A successful HTTP response can still report drift. No topology is created just by launching Compose. Before a successful OpenFlow build, the summary is zero and the port panels are empty. Static mode produces API records only and has no OpenFlow metrics.
+Check `verification.matches`. A successful HTTP response can still report drift. No topology is created just by launching Compose. Before a successful OpenFlow build, the summary is zero and the port panels are empty. Static mode has no OpenFlow switch/port metrics, but live canary host health is available when configured.
 
 The first preview may show empty runtime link lists. Review the mounted intent, links and ACLs before approval. After applying, expect `matches: true` and `differences: []`. A second plan should return `no_changes: true`. Do not apply it again. The example has 11 topology containers, 3 online switches and 13 active ports.
 
@@ -112,6 +114,7 @@ Open [Network overview](http://localhost:13000/d/teras-network) or [API overview
 * Default collection waits five seconds between passes. Set `TERAS_SAMPLE_SECONDS` to 1–30. Rates use elapsed monotonic time and consecutive packet counts. A new topology, missing counter or reset needs another reading. The panels look back 45 seconds at each point. Brief transitions between polls can be missed.
 * With `TERAS_AUTO_REPAIR=true`, the API uses the C5 one-second loop and existing confirmation, identity and cooldown checks. Only a later UP observation counts as restored. Do not run standalone C5 concurrently. Recovery records belong to the integrated monitor. The original CLI still writes to its own console.
 * The API dashboard shows HTTP errors (4xx and 5xx), time to response headers, route templates and apply outcomes. A rejected request, failed apply, verification error and verified drift are distinct. Telemetry omits request bodies, query strings, plan IDs and actual ACL names.
+* The Network overview dashboard includes **Live canary health**, **Canary alerts** and **Canary rollback outcomes**. Health samples expire after 45 seconds without a sample; transition alerts remain in Loki. Host and tenant labels identify the affected canary without indexing request IDs.
 * To generate traffic on the example topology use `sudo docker exec csnet-PC1 ping -c 15 10.16.0.2`. Check both RX and TX panels after two collection cycles.
 
 ## Check automatic recovery

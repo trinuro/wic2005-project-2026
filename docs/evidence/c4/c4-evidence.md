@@ -139,6 +139,64 @@ Submitting an identical complete intent to `POST /intents` twice returned the
 same `intent_id`, with `changed: false` on the second request and no second
 file created.
 
+### Host creation and missing-interface diagnosis (2026-12-28)
+
+The branch fast-forwarded from `74b542d` to `origin/main` (`a719cc3`) without
+conflicts. The full suite passed after the changes:
+
+```text
+.env/bin/python -m unittest discover -s tests -v
+Ran 178 tests
+OK
+
+.env/bin/python main.py --verify -f config/intent.yaml
+[+] Intent is valid.
+```
+
+The real FastAPI service was exercised over HTTP using a temporary intent,
+tokens, audit log and intent directory. Docker privilege was supplied through a
+temporary privileged wrapper because direct `sudo -A` was unavailable. The
+test used an isolated management network (`teras-c4-check-mgmt`) and controller
+(`teras-c4-check-onos`), and checked that no containers were running and the
+pre-existing empty `teras-of-mgmt` network was not modified.
+
+```text
+POST /plans -> 1 create (openflow-policy:current)
+POST /plans/<initial>/apply {"approved":true} -> 1 applied, matches=true
+GET /verification -> matches=true
+POST /plans; apply -> 0 applied, matches=true
+
+POST /tenants/csnet/hosts
+{"name":"csnet-PC4","ipv4_address":"10.16.0.4/24","ipv6_address":"fd00:2616::4/64","switch":"S2"}
+-> 201, changed=true, 1 planned update
+POST /plans/<host-plan>/apply {"approved":true} -> 1 applied, matches=true
+POST /tenants/csnet/hosts (same payload) -> 200, changed=false, empty plan
+POST /plans/<no-op>/apply {"approved":true} -> 0 applied, matches=true
+
+Manually delete csnet-PC4's v10-csnet-PC4 veth from its namespace:
+GET /verification -> matches=false; actual host_interfaces["csnet-PC4"]=null
+POST /plans; apply {"approved":true} -> matches=true
+GET /verification -> matches=true
+```
+
+Live namespace checks (`nsenter` + `ip -br addr`) found all seven original
+hosts with their Teras veths up and IPv4/IPv6 assigned. After creation,
+`csnet-PC4` had `v10-csnet-PC4` up with `10.16.0.4/24` and
+`fd00:2616::4/64`; original hosts were still present and configured. The
+manually deleted veth was recreated and verification matched again. The
+isolated controller/network and all test containers were removed afterward.
+
+The manual fault also exposed an actual repair bug: the generic pipeline split
+an aggregate OpenFlow update into delete/create, discarding the before-state
+and causing `reconcile_openflow()` to recompile rules for a missing OVS port
+(`KeyError: 'v10-S2'`). Aggregate OpenFlow updates now pass through once with
+their before/after state, so missing host interfaces trigger a topology
+rebuild instead. The initial setup did not reproduce an absent host interface;
+the manual fault does reproduce and verify detection/repair. Alpine hosts use
+`network="none"` and therefore have `lo` plus the Teras veth, not `eth0`.
+If `docker exec <host> ip addr` reports `ip: not found`, inspect from the
+host as above instead; Alpine's base image does not guarantee `ip`.
+
 ## OpenFlow C4 API run
 
 The API was run with `--network-mode openflow` in a privileged container.

@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from _thread import LockType
 from collections import deque
 from typing import Any
 import ipaddress
@@ -159,6 +160,7 @@ class ONOSController:
 
         self.container = None
         self.mgmt_network = None
+        self._owns_mgmt_network = False
         self._auth_header = "Basic " + base64.b64encode(
             f"{self.username}:{self.password}".encode("utf-8")
         ).decode("ascii")
@@ -167,13 +169,13 @@ class ONOSController:
     # Controller lifecycle
     # ------------------------------------------------------------------
     def start(self, timeout: int = 120) -> None:
-        self._ensure_mgmt_network()
-
         try:
             existing = self.client.containers.get(self.container_name)
-            existing.remove(force=True)
         except docker.errors.NotFound:
             pass
+        else:
+            raise RuntimeError(f"Refusing to replace existing controller {self.container_name!r}.")
+        self._ensure_mgmt_network()
 
         print(f"[+] Starting ONOS controller {self.container_name!r}...")
         self.container = self.client.containers.run(
@@ -242,27 +244,27 @@ class ONOSController:
         print(f"[+] ONOS ready at {self.controller_ip}:{self.openflow_port} (REST :{self.rest_port})")
 
     def stop(self) -> None:
-        try:
-            container = self.container or self.client.containers.get(self.container_name)
-            container.stop(timeout=10)
-            print(f"[+] Stopped ONOS controller {self.container_name!r}")
-        except docker.errors.NotFound:
-            pass
-        except docker.errors.APIError as exc:
-            print(f"[!] Failed stopping ONOS container: {exc}")
-        finally:
-            self.container = None
+        if self.container is not None:
+            try:
+                self.container.stop(timeout=10)
+                print(f"[+] Stopped ONOS controller {self.container_name!r}")
+            except docker.errors.NotFound:
+                pass
+            except docker.errors.APIError as exc:
+                print(f"[!] Failed stopping ONOS container: {exc}")
+            finally:
+                self.container = None
 
-        try:
-            net = self.mgmt_network or self.client.networks.get(self.mgmt_network_name)
-            net.remove()
-            print(f"[+] Removed management network {self.mgmt_network_name!r}")
-        except docker.errors.NotFound:
-            pass
-        except docker.errors.APIError as exc:
-            print(f"[!] Failed removing management network {self.mgmt_network_name!r}: {exc}")
-        finally:
-            self.mgmt_network = None
+        if self._owns_mgmt_network and self.mgmt_network is not None:
+            try:
+                self.mgmt_network.remove()
+                print(f"[+] Removed management network {self.mgmt_network_name!r}")
+            except docker.errors.NotFound:
+                pass
+            except docker.errors.APIError as exc:
+                print(f"[!] Failed removing management network {self.mgmt_network_name!r}: {exc}")
+        self.mgmt_network = None
+        self._owns_mgmt_network = False
 
     '''def _ensure_mgmt_network(self) -> None:
         try:
@@ -276,6 +278,7 @@ class ONOSController:
                 ipam=ipam_config,
                 labels={"teras.managed": "true", "teras.mode": "openflow"},
             )
+            self._owns_mgmt_network = True
             print(f"[+] Created management network {self.mgmt_network_name!r} ({self.mgmt_subnet})")'''
 
     def _ensure_mgmt_network(self) -> None:
@@ -1018,7 +1021,7 @@ class OpenFlowLinkMonitor:
         switch_to_dpid: dict[str, str],
         *,
         poll_interval: float = 1.5,
-        lock: threading.Lock | None = None,
+        lock: LockType | None = None,
     ):
         self.controller = controller
         self.config = config

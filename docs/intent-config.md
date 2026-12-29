@@ -136,10 +136,17 @@ Temporarily blocks a host that sends too many new requests (ping, TCP SYN or UDP
 teras:flood-protection:
   packets-per-second: 1000
   burst: 100
+  sustained-seconds: 2
   block-seconds: 60
 ```
 
 - `packets-per-second` (default `1000`): how many new requests per second a host may keep sending.
 - `burst` (default `100`): extra requests forgiven in a short spike. It must be at least `1`, because nftables rejects `0`.
+- `sustained-seconds` (default `2`, range `1..60`): excess must continue for
+  this long before the host is blocked. A one-second gap without excess resets
+  the window; short excess is forwarded rather than dropped.
 - `block-seconds` (default `60`, range `5..3600`): how long the host loses all its traffic.
-- **Enforcement**: [`flood_guard.py`](../flood_guard.py) installs `nftables` rules in `--static` and default OpenFlow mode. `--reconcile` and `api.py` do not apply them.
+- **Enforcement**: [`flood_guard.py`](../flood_guard.py) installs `nftables`
+  rules in static and OpenFlow mode, including reconciliation and `api.py`.
+  Settings-only changes are applied through `flood-protection:current` without
+  rebuilding the topology.
