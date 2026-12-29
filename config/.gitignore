@@ -3,3 +3,4 @@ running_config.txt
 intent.yaml.bak
 intents/*.yaml
 api-tokens.yaml
+api-accounts.yaml

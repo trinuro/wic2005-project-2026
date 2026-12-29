@@ -15,7 +15,14 @@ services:
       - runtime:/app/config
       - audit:/app/logs
       - ${TERAS_INTENT:-./config/intent.yaml.example}:/app/config/intent.yaml:ro
-      - ./config/api-accounts.yaml:/app/config/api-accounts.yaml:ro
+      # Copy config/api-accounts.yaml.example to create this file. Without
+      # create_host_path: false, Docker would make a directory if it is missing.
+      - type: bind
+        source: ./config/api-accounts.yaml
+        target: /app/config/api-accounts.yaml
+        read_only: true
+        bind:
+          create_host_path: false
       - logs:/var/log/teras
 
   alloy:
