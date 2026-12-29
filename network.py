@@ -73,7 +73,7 @@ def read_config(file: str = "config/intent.yaml", path_to_venv: str = ".env") ->
     except Exception as exc:
         raise InvalidConfigError(f"Unable to validate intent file {file!r}: {exc}") from exc
     if not verified:
-        raise InvalidConfigError(f"Intent file {file!r} does not match the YANG model.")
+        raise InvalidConfigError(f"Intent does not match the YANG model.")
     validated_config = deepcopy(config)
     validated_config["docker_containers"] = []
     return validated_config
