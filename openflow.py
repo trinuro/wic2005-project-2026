@@ -174,7 +174,13 @@ class ONOSController:
         except docker.errors.NotFound:
             pass
         else:
-            raise RuntimeError(f"Refusing to replace existing controller {self.container_name!r}.")
+            if existing.status != "running" and existing.labels.get("teras.mode") == "openflow":
+                try:
+                    existing.wait(condition="removed", timeout=15)
+                except docker.errors.NotFound:
+                    pass
+            else:
+                raise RuntimeError(f"Refusing to replace existing controller {self.container_name!r}.")
         self._ensure_mgmt_network()
 
         print(f"[+] Starting ONOS controller {self.container_name!r}...")

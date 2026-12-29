@@ -24,7 +24,7 @@ verifies runtime state. It is available through `api.py` and
 
 For a drift check, approve the initial plan, change a managed runtime resource
 by hand, then request another plan. It should propose repair; approval applies
-it and verification should match again. See [C4 evidence](evidence/c4/c4-evidence.md).
+it and verification should match again. See [C4 evidence](evidence/c4-evidence.md).
 
 ## REST API
 
@@ -56,5 +56,5 @@ The API uses admin/read bearer roles and audit logging; `/health` and
   endpoints and inspect the plan before approval.
 - Curveball-specific C6 sustained detection, the live canary and rollback are
   documented separately in [curveball implementation](evidence/curveball/curveball-implementation.md).
-- [C4 evidence](evidence/c4/c4-evidence.md) records the core workflow and
+- [C4 evidence](evidence/c4-evidence.md) records the core workflow and
   host/ACL checks. [C4 ADR](adr/c4.md) explains the reconciliation choice.
