@@ -223,7 +223,7 @@ class TelemetryTests(unittest.TestCase):
             state.active_intent_id = "new"
             state.network_built = True
             state.canary.check = Mock(side_effect=[
-                {"state": "healthy"}, {"state": "degraded"}, {"state": "healthy"},
+                {"state": "degraded"}, {"state": "healthy"},
             ])
             self.pipeline.verify.return_value = VerificationResult(matches=True)
             self.pipeline.plan.side_effect = [ChangePlan([Change("create", "x", None, {})]), ChangePlan()]

@@ -214,7 +214,7 @@ class ApiTests(unittest.TestCase):
         self.client.app.state.active_intent_id = "new"
         self.client.app.state.network_built = True
         self.client.app.state.canary.check = Mock(side_effect=[
-            {"state": "healthy"}, {"state": "degraded"}, {"state": "healthy"},
+            {"state": "degraded"}, {"state": "healthy"},
         ])
         self.pipeline.plan.side_effect = [ChangePlan([Change("create", "x", None, {})]), ChangePlan()]
         plan = self.client.post("/plans").json()["plan_id"]
@@ -224,13 +224,71 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.app.state.active_intent_id, "current")
         self.pipeline.replace_intent.assert_called_once()
 
-    def test_canary_does_not_rollback_preexisting_failure(self):
+    def test_veth_removal_causes_canary_degradation_and_triggers_rollback(self):
+        from unittest.mock import Mock
+        from canary import CanaryMonitor
+
+        base_intent = {
+            "teras:tenants": [
+                {"name": "csnet", "hosts": [
+                    {"name": "csnet-PC1", "ipv4_address": "10.16.0.1/24"},
+                    {"name": "csnet-PC2", "ipv4_address": "10.16.0.2/24"},
+                ]},
+            ],
+            "teras:acls": [],
+        }
+        updated_intent = {
+            **base_intent,
+            "teras:acls": [{"name": "tcp-80", "src": "csnet-PC1", "dst": "csnet-PC2", "protocol": "tcp", "dst-port": 80, "action": "block"}],
+        }
+        self.client.app.state.intent_versions["current"]["intent"] = base_intent
+        self.client.app.state.intent_versions["new"] = {"path": "new", "intent": updated_intent}
+        self.client.app.state.active_intent_id = "new"
         self.client.app.state.network_built = True
-        self.client.app.state.canary.check = Mock(return_value={"state": "degraded"})
+
+        veth_present = {"ok": True}
+
+        def active_intent():
+            return self.client.app.state.intent_versions[self.client.app.state.active_intent_id]["intent"]
+
+        monitor = CanaryMonitor(active_intent, lambda: True, lambda: None, Mock(), threshold=1)
+        monitor._probe = Mock(side_effect=lambda target: (True, None) if veth_present["ok"] else (False, "Network is unreachable"))
+        self.client.app.state.canary = monitor
+
+        def apply_effect(plan, approved):
+            # Simulate a missing/removed veth on csnet-PC1 after apply, then restored on rollback.
+            veth_present["ok"] = not veth_present["ok"]
+            return ApplyResult(applied=list(plan.changes))
+
+        self.pipeline.apply.side_effect = apply_effect
+        self.pipeline.plan.side_effect = [
+            ChangePlan([Change("create", "acl:tcp-80", None, {})]),
+            ChangePlan([Change("create", "veth:csnet-PC1", None, {})]),
+        ]
+
         plan = self.client.post("/plans").json()["plan_id"]
         response = self.client.post(f"/plans/{plan}/apply", json={"approved": True})
-        self.assertEqual(response.status_code, 200)
-        self.pipeline.replace_intent.assert_not_called()
+        self.assertEqual(response.status_code, 503)
+        detail = response.json()["detail"]
+        self.assertEqual(detail["canary"]["state"], "degraded")
+        self.assertTrue(detail["rollback"]["succeeded"])
+        self.assertEqual(detail["rollback"]["canary"]["state"], "healthy")
+        self.assertEqual(self.client.app.state.active_intent_id, "current")
+        self.pipeline.replace_intent.assert_called_once()
+
+    def test_canary_rolls_back_whenever_pingable_target_is_degraded(self):
+        self.client.app.state.intent_versions["new"] = {"path": "new", "intent": {"new": True}}
+        self.client.app.state.active_intent_id = "new"
+        self.client.app.state.network_built = True
+        self.client.app.state.canary.check = Mock(side_effect=[
+            {"state": "degraded"}, {"state": "healthy"},
+        ])
+        self.pipeline.plan.side_effect = [ChangePlan([Change("create", "x", None, {})]), ChangePlan()]
+        plan = self.client.post("/plans").json()["plan_id"]
+        response = self.client.post(f"/plans/{plan}/apply", json={"approved": True})
+        self.assertEqual(response.status_code, 503)
+        self.assertTrue(response.json()["detail"]["rollback"]["succeeded"])
+        self.pipeline.replace_intent.assert_called_once()
 
     def test_canary_health_reader_endpoint(self):
         self.client.app.state.canary.status = Mock(return_value={"state": "healthy", "hosts": {}, "alerts": []})

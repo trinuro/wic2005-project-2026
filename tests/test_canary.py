@@ -61,13 +61,42 @@ class CanaryTests(unittest.TestCase):
         self.assertEqual(monitor.check(immediate=True)["state"], "degraded")
         self.assertEqual(monitor._probe.call_count, 3)
 
-    def test_keeps_previous_target_when_new_acl_blocks_it(self):
+    def test_falls_back_to_unblocked_peer_when_new_acl_blocks_preferred_target(self):
+        current = intent()
+        current["teras:acls"] = [
+            {"src": "csnet-PC1", "dst": "csnet-PC3", "protocol": "tcp", "dst-port": 80, "action": "block"},
+        ]
+        monitor = CanaryMonitor(lambda: current, lambda: True, lambda: None, Mock(), threshold=1)
+        monitor._probe = Mock(return_value=(True, None))
+        self.assertEqual(monitor.check()["state"], "healthy")
+        self.assertEqual(monitor.check()["hosts"]["csnet-PC1"]["peer"], "csnet-PC2")
+
+        current["teras:acls"].append({"src": "csnet-PC1", "dst": "csnet-PC2", "action": "block"})
+        result = monitor.check(immediate=True)
+        self.assertEqual(result["state"], "healthy")
+        self.assertEqual(result["hosts"]["csnet-PC1"]["peer"], "csnet-PC3")
+
+    def test_omits_host_when_all_peers_are_intentionally_blocked(self):
         current = intent()
         monitor = CanaryMonitor(lambda: current, lambda: True, lambda: None, Mock(), threshold=1)
         monitor._probe = Mock(return_value=(True, None))
         self.assertEqual(monitor.check()["state"], "healthy")
-        current["teras:acls"].append({"src": "csnet-PC1", "dst": "csnet-PC2", "action": "block"})
-        monitor._probe.return_value = (False, "blocked")
+
+        current["teras:acls"].append({"src": "grab-PC1", "dst": "grab-PC2", "protocol": "icmp", "action": "block"})
+        result = monitor.check(immediate=True)
+        self.assertEqual(result["state"], "healthy")
+        self.assertNotIn("grab-PC1", result["hosts"])
+
+    def test_tcp_block_acl_still_monitors_ping_target(self):
+        current = intent()
+        monitor = CanaryMonitor(lambda: current, lambda: True, lambda: None, Mock(), threshold=1)
+        monitor._probe = Mock(return_value=(True, None))
+        self.assertEqual(monitor.check()["state"], "healthy")
+
+        current["teras:acls"].append({
+            "src": "csnet-PC1", "dst": "csnet-PC2", "protocol": "tcp", "dst-port": 80, "action": "block",
+        })
+        monitor._probe.return_value = (False, "timeout")
         result = monitor.check(immediate=True)
         self.assertEqual(result["hosts"]["csnet-PC1"]["peer"], "csnet-PC2")
         self.assertEqual(result["hosts"]["csnet-PC1"]["state"], "degraded")
