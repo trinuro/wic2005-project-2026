@@ -24,6 +24,27 @@ class Target:
     address: str
 
 
+def _is_ping_blocked(intent: dict, src: str, dst: str) -> bool:
+    """Return True when the intent's ACLs intentionally block ICMP ping between src and dst."""
+    for acl in intent.get("teras:acls", []):
+        pair_matches = (
+            (acl.get("src") == src and acl.get("dst") == dst)
+            or (acl.get("src") == dst and acl.get("dst") == src)
+        )
+        if not pair_matches:
+            continue
+        if acl.get("protocol", "any") not in ("any", "icmp"):
+            continue
+        if acl.get("src-port", "any") != "any" or acl.get("dst-port", "any") != "any":
+            continue
+        action = acl.get("action")
+        if action == "allow":
+            return False
+        if action == "block":
+            return True
+    return False
+
+
 def discover_targets(intent: dict) -> list[Target]:
     targets = []
     for tenant in intent.get("teras:tenants", []):
@@ -31,16 +52,11 @@ def discover_targets(intent: dict) -> list[Target]:
         for host, preferred in PREFERRED.items():
             if host not in hosts:
                 continue
-            peers = [preferred] if preferred in hosts else [name for name in hosts if name != host]
+            peers = ([preferred] if preferred in hosts else []) + [
+                name for name in hosts if name not in (host, preferred)
+            ]
             for peer in peers:
-                if any(
-                    acl.get("src") == host and acl.get("dst") == peer
-                    and acl.get("action") == "block"
-                    and acl.get("protocol", "any") == "any"
-                    and acl.get("src-port", "any") == "any"
-                    and acl.get("dst-port", "any") == "any"
-                    for acl in intent.get("teras:acls", [])
-                ):
+                if _is_ping_blocked(intent, host, peer):
                     continue
                 address = hosts[peer].get("ipv4_address")
                 if address:
@@ -147,16 +163,23 @@ class CanaryMonitor:
                 for host in tenant.get("hosts", [])
             }
             for host, previous in self._targets.items():
-                if host in existing and previous["peer"] in existing:
+                if (
+                    host in existing
+                    and previous["peer"] in existing
+                    and not _is_ping_blocked(intent, host, previous["peer"])
+                ):
                     targets = [target for target in targets if target.host != host]
                     targets.append(Target(host, previous["peer"], previous["tenant"], previous["address"]))
             if not targets:
+                self._targets = {}
                 return self._snapshot("not_configured")
             if not self.ready():
                 return self._snapshot("waiting")
             results = {}
             for target in targets:
                 previous = self._targets.get(target.host, {})
+                if previous.get("peer") != target.peer:
+                    previous = {}
                 good, error = self._probe(target)
                 if not good and immediate:
                     good, error = self._probe(target)

@@ -1102,10 +1102,8 @@ def create_app(
             add_audit_detail(request, approved=approval.approved)
             if not approval.approved:
                 raise HTTPException(status_code=403, detail="Plan was not approved")
-            before_canary = None
             previous_id = request.app.state.applied_intent_id
             if stored.plan.changes:
-                before_canary = await asyncio.to_thread(request.app.state.canary.check, immediate=True)
                 request.app.state.canary.pause()
             try:
                 if stored.plan.changes:
@@ -1134,7 +1132,7 @@ def create_app(
             )
             request.state.matches = verification.matches
             canary = await asyncio.to_thread(request.app.state.canary.check, immediate=True) if stored.plan.changes else None
-            if canary and canary["state"] == "degraded" and before_canary and before_canary["state"] == "healthy":
+            if canary and canary["state"] == "degraded" and request.app.state.network_built:
                 rollback_result = await rollback(request, previous_id if previous_id != stored.intent_id else None)
                 add_audit_detail(request, canary=canary, rollback=rollback_result)
                 telemetry.record_canary_rollback(getattr(request.app.state, "telemetry_logs", None), rollback_result)

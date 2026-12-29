@@ -79,13 +79,12 @@ def main():
         wait_for(lambda: request("/health/canary", expected=(200, 503))["state"] == "healthy")
         print("LIVE SUSTAINED FLOOD: csnet-PC1 degraded then recovered", flush=True)
 
-        acl = {"name": "canary-fault", "src": "csnet-PC1", "dst": "csnet-PC2", "action": "block"}
+        acl = {"name": "canary-intended-block", "src": "csnet-PC1", "dst": "csnet-PC2", "action": "block"}
         change = request("/acls", "POST", acl, expected=201)
-        failed = request(f"/plans/{change['plan']['plan_id']}/apply", "POST", {"approved": True}, expected=503)
-        assert failed["detail"]["rollback"]["succeeded"], failed
-        assert not any(item["name"] == "canary-fault" for item in request("/config/acls"))
-        assert request("/health/canary")["state"] == "healthy"
-        print("LIVE APPROVED CHANGE: canary failure triggered rollback", flush=True)
+        applied = apply(change["plan"])
+        assert applied["canary"]["state"] == "healthy", applied
+        assert applied["canary"]["hosts"]["csnet-PC1"]["peer"] == "csnet-PC3", applied
+        print("LIVE INTENDED ACL: canary pivoted to csnet-PC3 without rollback", flush=True)
 
         version = request("/intents", "POST", {"intent": original})
         plan = request(f"/plans?intent_id={version['intent_id']}", "POST", expected=201)
