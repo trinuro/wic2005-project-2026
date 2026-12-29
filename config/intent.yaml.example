@@ -79,4 +79,5 @@ teras:acls:
 teras:flood-protection: # C6: block a host that sends too many new requests.
   packets-per-second: 1000
   burst: 100
+  sustained-seconds: 2
   block-seconds: 60

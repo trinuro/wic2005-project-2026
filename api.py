@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -15,7 +16,7 @@ from uuid import uuid4
 import uvicorn
 import yaml
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import telemetry
 from change_pipeline import (
@@ -46,6 +47,7 @@ from api_auth import (
     validate_accounts,
 )
 from api_docs import swagger_page
+from canary import CanaryMonitor
 from network import InvalidConfigError, Network, read_config
 from openflow_network import OpenFlowNetwork
 
@@ -82,6 +84,7 @@ class ApplyResponse(BaseModel):
     plan_id: str
     applied: list[ChangeResponse]
     verification: VerificationResponse
+    canary: dict[str, Any] | None = None
 
 
 class IntentRequest(BaseModel):
@@ -106,6 +109,13 @@ class ACLChangeResponse(BaseModel):
     changed: bool
     intent: IntentResponse
     plan: PlanResponse
+
+
+class HostRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=10, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    ipv4_address: str
+    ipv6_address: str
+    switch: str
 
 
 class HostChangeResponse(BaseModel):
@@ -144,6 +154,7 @@ class WhoAmIResponse(BaseModel):
 @dataclass
 class StoredPlan:
     plan: ChangePlan
+    intent_id: str | None = None
     applied: bool = False
 
 
@@ -189,6 +200,8 @@ def create_app(
     login_file: str = "config/api-accounts.yaml",
     audit_log: str = "logs/audit.log",
     accounts: dict[str, Account] | None = None,
+    canary_interval: float = 10,
+    canary_threshold: int = 2,
 ) -> FastAPI:
     audit = AuditLog(audit_log)
 
@@ -211,6 +224,7 @@ def create_app(
             thread_name_prefix="teras-network-api",
         )
         pipeline = None
+        canary = None
         app.state.network_executor = executor
         try:
             loop = asyncio.get_running_loop()
@@ -233,10 +247,47 @@ def create_app(
                 }
             }
             app.state.active_intent_id = "current"
+            app.state.applied_intent_id = "current"
+            app.state.network_built = False
             app.state.pipeline_lock = asyncio.Lock()
+            def network_ready():
+                network = pipeline.network
+                started = getattr(network, "_openflow_build_started", None)
+                if isinstance(started, bool):
+                    return started
+                config = getattr(network, "config", None)
+                if not isinstance(config, dict):
+                    return False
+                expected = {d["name"] for d in config.get("teras:underlay", {}).get("devices", [])}
+                expected.update(h["name"] for t in config.get("teras:tenants", []) for h in t.get("hosts", []))
+                containers = config.get("docker_containers", [])
+                return bool(expected) and expected.issubset({getattr(c, "name", None) for c in containers})
+
+            def guard():
+                return getattr(pipeline.network, "flood_guard", None)
+
+            def alert(event):
+                audit.write(event)
+                print(f"[CANARY] {event['host']} {event['previous']} -> {event['state']}: {event['error'] or 'recovered'}", flush=True)
+                telemetry.record_canary(getattr(app.state, "telemetry_logs", None), event)
+
+            def sample(snapshot):
+                telemetry.record_canary_health(getattr(app.state, "telemetry_logs", None), snapshot)
+
+            canary = CanaryMonitor(
+                lambda: pipeline.intent, network_ready, guard, alert,
+                interval=canary_interval, threshold=canary_threshold, sample=sample,
+            )
+            app.state.canary = canary
+            canary.start()
             async with telemetry.lifespan(app):
-                yield
+                try:
+                    yield
+                finally:
+                    canary.stop()
         finally:
+            if canary is not None:
+                canary.stop()
             if pipeline is not None:
                 await asyncio.get_running_loop().run_in_executor(
                     executor,
@@ -314,7 +365,9 @@ def create_app(
             request.app.state.pipeline.plan,
         )
         plan_id = str(uuid4())
-        request.app.state.plans[plan_id] = StoredPlan(plan=plan)
+        request.app.state.plans[plan_id] = StoredPlan(
+            plan=plan, intent_id=request.app.state.active_intent_id,
+        )
         return PlanResponse(
             plan_id=plan_id,
             no_changes=not plan.changes,
@@ -323,8 +376,44 @@ def create_app(
 
     def no_change_plan(request: Request) -> PlanResponse:
         plan_id = str(uuid4())
-        request.app.state.plans[plan_id] = StoredPlan(plan=ChangePlan())
+        request.app.state.plans[plan_id] = StoredPlan(
+            plan=ChangePlan(), intent_id=request.app.state.active_intent_id,
+        )
         return PlanResponse(plan_id=plan_id, no_changes=True, changes=[])
+
+    async def rollback(request: Request, previous_id: str | None):
+        if previous_id is None:
+            return {"attempted": False, "reason": "No distinct applied intent exists"}
+        previous = request.app.state.intent_versions.get(previous_id)
+        if previous is None:
+            return {"attempted": False, "reason": "Previous intent is unavailable"}
+        try:
+            await run_network_operation(
+                request.app, request.app.state.pipeline.replace_intent, deepcopy(previous["intent"]),
+            )
+            plan = await run_network_operation(request.app, request.app.state.pipeline.plan)
+            if plan.changes:
+                await run_network_operation(request.app, request.app.state.pipeline.apply, plan, True)
+            verification = await run_network_operation(request.app, request.app.state.pipeline.verify)
+            canary = await asyncio.to_thread(request.app.state.canary.check, immediate=True)
+            if not verification.matches or canary["state"] == "degraded":
+                return {"attempted": True, "succeeded": False, "verification": _verification_response(verification).model_dump(), "canary": canary}
+            request.app.state.active_intent_id = previous_id
+            return {"attempted": True, "succeeded": True, "intent_id": previous_id, "canary": canary}
+        except (RuntimeError, StalePlanError) as exc:
+            return {"attempted": True, "succeeded": False, "error": str(exc)}
+
+    def host_address(value: str, version: int) -> str:
+        try:
+            address = ipaddress.ip_interface(value)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid IPv{version} address: {value}") from exc
+        if address.version != version or "/" not in value:
+            raise HTTPException(status_code=422, detail=f"Expected an IPv{version} address with prefix: {value}")
+        return str(address)
+
+    def host_link(links: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
+        return next((item for item in links if name in (item.get("src"), item.get("dst"))), None)
 
     app = FastAPI(
         title="Teras Hub Network Change API",
@@ -378,6 +467,49 @@ def create_app(
             account=found.name,
             role=found.role,
         )
+
+    @app.get(
+        "/health/flood-protection",
+        tags=["service"],
+        summary="Read live per-host flood protection and health",
+        dependencies=read_only,
+        responses={**auth_errors, 503: {"description": "Flood protection is not installed or readable"}},
+    )
+    async def flood_health(request: Request, response: Response):
+        guard = getattr(request.app.state.pipeline.network, "flood_guard", None)
+        if guard is None:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            return {"installed": False, "hosts": {}, "errors": {"guard": "Flood protection is not installed"}}
+        result = await run_network_operation(request.app, guard.status)
+        if not result["installed"]:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return result
+
+    @app.get(
+        "/health/canary",
+        tags=["service"],
+        summary="Read live canary health and transition alerts",
+        dependencies=read_only,
+        responses={**auth_errors, 503: {"description": "Live canary health is degraded"}},
+    )
+    async def canary_health(request: Request, response: Response):
+        result = request.app.state.canary.status()
+        if result["state"] == "degraded":
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return result
+
+    @app.post(
+        "/health/canary/check",
+        tags=["service"],
+        summary="Immediately run the live canary checks",
+        dependencies=admin_only,
+        responses={**auth_errors, 503: {"description": "Live canary health is degraded"}},
+    )
+    async def check_canary(request: Request, response: Response):
+        result = await asyncio.to_thread(request.app.state.canary.check, immediate=True)
+        if result["state"] == "degraded":
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return result
 
     @app.get(
         "/auth/whoami",
@@ -754,6 +886,96 @@ def create_app(
                 plan=plan,
             )
 
+    @app.post(
+        "/tenants/{tenant}/hosts",
+        response_model=HostChangeResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["intent"],
+        summary="Create a host on a tenant and create a plan",
+        dependencies=admin_only,
+        responses={
+            200: {"description": "The identical host already exists; no change"},
+            404: {"description": "Tenant not found"},
+            409: {"description": "Host name or link exists with different details"},
+            422: {"description": "Invalid host, addresses or switch"},
+            **auth_errors,
+        },
+    )
+    async def create_host(tenant: str, payload: HostRequest, request: Request, response: Response):
+        add_audit_detail(request, tenant=tenant, host=payload.name, switch=payload.switch)
+        async with request.app.state.pipeline_lock:
+            active = request.app.state.active_intent_id
+            version = request.app.state.intent_versions[active]
+            intent = deepcopy(version["intent"])
+            tenants = intent.get("teras:tenants", [])
+            tenant_config = next((item for item in tenants if item["name"] == tenant), None)
+            if tenant_config is None:
+                raise HTTPException(status_code=404, detail="Tenant not found")
+            switches = {
+                item["name"] for item in intent.get("teras:underlay", {}).get("devices", [])
+            }
+            if payload.switch not in switches:
+                raise HTTPException(status_code=422, detail="Switch not found in the underlay")
+            if payload.name in switches:
+                raise HTTPException(status_code=409, detail="Host name already belongs to a switch")
+
+            requested = {
+                "name": payload.name,
+                "ipv4_address": host_address(payload.ipv4_address, 4),
+                "ipv6_address": host_address(payload.ipv6_address, 6),
+            }
+            for owner in tenants:
+                for existing in owner.get("hosts", []):
+                    if existing["name"] != payload.name:
+                        continue
+                    if owner["name"] != tenant:
+                        raise HTTPException(status_code=409, detail="Host name already exists in another tenant")
+                    link = host_link(intent.get("teras:connections", {}).get("host-to-switch", []), payload.name)
+                    if link is None or {link.get("src"), link.get("dst")} != {payload.name, payload.switch}:
+                        raise HTTPException(status_code=409, detail="Host already exists with different connection details")
+                    if any(
+                        existing.get(field) is None
+                        or host_address(existing[field], family) != requested[field]
+                        for field, family in (("ipv4_address", 4), ("ipv6_address", 6))
+                    ):
+                        raise HTTPException(status_code=409, detail="Host name already exists with different details")
+                    add_audit_detail(request, changed=False)
+                    response.status_code = status.HTTP_200_OK
+                    return HostChangeResponse(
+                        changed=False,
+                        intent=IntentResponse(intent_id=active, path=version["path"], intent=intent),
+                        plan=no_change_plan(request),
+                    )
+
+            links = intent.setdefault("teras:connections", {}).setdefault("host-to-switch", [])
+            if host_link(links, payload.name) is not None:
+                raise HTTPException(status_code=409, detail="Host name already has a connection")
+            for field, family in (("ipv4_address", 4), ("ipv6_address", 6)):
+                address = ipaddress.ip_interface(requested[field])
+                if tenant_config.get(field):
+                    subnet = ipaddress.ip_network(tenant_config[field], strict=False)
+                    if address.ip not in subnet:
+                        raise HTTPException(status_code=422, detail=f"Host {field} is outside the tenant subnet")
+                if any(
+                    host.get(field) and ipaddress.ip_interface(host[field]).ip == address.ip
+                    for host in tenant_config.get("hosts", [])
+                ):
+                    raise HTTPException(status_code=422, detail=f"Host {field} is already in use in this tenant")
+
+            tenant_config.setdefault("hosts", []).append(requested)
+            links.append({"src": payload.name, "dst": payload.switch})
+            intent = validate_intent(intent)
+            intent_id, path = persist_intent(intent)
+            request.app.state.intent_versions[intent_id] = {"path": path, "intent": intent}
+            await activate_intent(request, intent_id)
+            plan = await create_plan_response(request, None)
+            add_audit_detail(request, changed=True, intent_id=intent_id, plan_id=plan.plan_id)
+            return HostChangeResponse(
+                changed=True,
+                intent=IntentResponse(intent_id=intent_id, path=path, intent=intent),
+                plan=plan,
+            )
+
     @app.delete(
         "/tenants/{tenant}/hosts/{host}",
         response_model=HostChangeResponse,
@@ -866,6 +1088,8 @@ def create_app(
             403: {"description": "Plan was not approved, or the role cannot apply"},
             404: {"description": "Plan was not found or was already applied"},
             409: {"description": "Runtime changed after the plan was created"},
+            500: {"description": "Network apply failed"},
+            503: {"description": "Canary failed after apply; rollback was attempted when possible"},
         },
     )
     async def apply_plan(plan_id: str, approval: ApplyRequest, request: Request):
@@ -873,9 +1097,16 @@ def create_app(
             stored = request.app.state.plans.get(plan_id)
             if stored is None or stored.applied:
                 raise HTTPException(status_code=404, detail="Plan not found")
+            if stored.intent_id != request.app.state.active_intent_id:
+                raise HTTPException(status_code=409, detail="Active intent changed; create a new plan")
             add_audit_detail(request, approved=approval.approved)
             if not approval.approved:
                 raise HTTPException(status_code=403, detail="Plan was not approved")
+            before_canary = None
+            previous_id = request.app.state.applied_intent_id
+            if stored.plan.changes:
+                before_canary = await asyncio.to_thread(request.app.state.canary.check, immediate=True)
+                request.app.state.canary.pause()
             try:
                 if stored.plan.changes:
                     result = await run_network_operation(
@@ -889,6 +1120,11 @@ def create_app(
             except StalePlanError as exc:
                 del request.app.state.plans[plan_id]
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
+            except RuntimeError as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+            finally:
+                if stored.plan.changes:
+                    request.app.state.canary.resume()
 
             stored.applied = True
             request.state.applied_count = len(result.applied)
@@ -897,15 +1133,34 @@ def create_app(
                 request.app.state.pipeline.verify,
             )
             request.state.matches = verification.matches
+            canary = await asyncio.to_thread(request.app.state.canary.check, immediate=True) if stored.plan.changes else None
+            if canary and canary["state"] == "degraded" and before_canary and before_canary["state"] == "healthy":
+                rollback_result = await rollback(request, previous_id if previous_id != stored.intent_id else None)
+                add_audit_detail(request, canary=canary, rollback=rollback_result)
+                telemetry.record_canary_rollback(getattr(request.app.state, "telemetry_logs", None), rollback_result)
+                del request.app.state.plans[plan_id]
+                raise HTTPException(status_code=503, detail={"message": "Canary degraded after apply", "canary": canary, "rollback": rollback_result})
+            if canary and canary["state"] == "degraded" and not request.app.state.network_built:
+                await run_network_operation(request.app, request.app.state.pipeline.network.reset_runtime)
+                rollback_result = {"attempted": True, "succeeded": True, "cleanup": True}
+                add_audit_detail(request, canary=canary, rollback=rollback_result)
+                telemetry.record_canary_rollback(getattr(request.app.state, "telemetry_logs", None), rollback_result)
+                del request.app.state.plans[plan_id]
+                raise HTTPException(status_code=503, detail={"message": "Initial canary failed; new network cleaned up", "canary": canary})
+            if result.applied:
+                request.app.state.applied_intent_id = stored.intent_id
+                request.app.state.network_built = True
             add_audit_detail(
                 request,
                 applied=len(result.applied),
                 verified=verification.matches,
+                **({"canary": canary["state"]} if canary and canary["state"] not in ("not_configured", "waiting") else {}),
             )
             response = ApplyResponse(
                 plan_id=plan_id,
                 applied=[_change_response(change) for change in result.applied],
                 verification=_verification_response(verification),
+                canary=canary,
             )
             del request.app.state.plans[plan_id]
             return response
@@ -961,6 +1216,9 @@ if __name__ == "__main__":
         default="logs/audit.log",
         help="JSON Lines file that records every API request",
     )
+    parser.add_argument("--intent-directory", default="config/intents")
+    parser.add_argument("--canary-interval", type=float, default=10)
+    parser.add_argument("--canary-threshold", type=int, default=2)
     parser.add_argument(
         "--create-tokens",
         action="store_true",
@@ -995,6 +1253,9 @@ if __name__ == "__main__":
             token_file=args.token_file,
             login_file=args.login_file,
             audit_log=args.audit_log,
+            intent_directory=args.intent_directory,
+            canary_interval=args.canary_interval,
+            canary_threshold=args.canary_threshold,
         ),
         host=args.host,
         port=args.port,

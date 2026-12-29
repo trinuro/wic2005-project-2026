@@ -76,6 +76,17 @@ class OpenFlowYangAclTests(unittest.TestCase):
         cfg = read_config_tmp("config/intent.yaml")
         self.assertTrue(verify(cfg, ".env"))
 
+    def test_controller_does_not_remove_preexisting_network_or_controller(self):
+        client = Mock()
+        controller = ONOSController(client, underlay_cfg=sample_openflow_config()["teras:underlay"])
+        existing_network = controller.mgmt_network = Mock()
+        controller.stop()
+        existing_network.remove.assert_not_called()
+        client.containers.get.assert_not_called()
+        client.containers.get.return_value = Mock()
+        with self.assertRaisesRegex(RuntimeError, "Refusing to replace"):
+            controller.start()
+
     def test_port_without_l4_protocol_is_rejected(self):
         cfg = read_config_tmp("config/intent.yaml")
         cfg["teras:acls"] = [

@@ -330,6 +330,24 @@ class PipelineOperationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Docker failed"):
             apply_plan(network, ChangePlan([change]))
 
+    def test_openflow_policy_update_is_applied_once_with_before_and_after(self):
+        network = Mock()
+        change = Change(
+            "update", "openflow-policy:current",
+            {"host_interfaces": {"PC1": None}},
+            {"host_interfaces": {"PC1": {"up": True}}},
+        )
+        result = apply_plan(network, ChangePlan([change]))
+        network.apply_change.assert_called_once_with(change)
+        self.assertEqual(result.applied, [change])
+
+    def test_flood_update_is_applied_once_without_removing_protection(self):
+        network = Mock()
+        change = Change("update", "flood-protection:current", {"installed": True}, {"installed": True})
+        result = apply_plan(network, ChangePlan([change]))
+        network.apply_change.assert_called_once_with(change)
+        self.assertEqual(result.applied, [change])
+
     def test_verify_reports_missing_and_changed_resources(self):
         network = Mock()
         network.observe_state.return_value = NetworkSnapshot(

@@ -1,8 +1,8 @@
 """C6 protection: detect a flooding host and block it for a short time.
 
 nftables does both the detecting and the blocking, so it works at packet speed
-and keeps working if Python or ONOS stops. Python only installs the rules and
-prints when a host is blocked or unblocked.
+and keeps working if Python or ONOS stops. Python installs and reports the
+rules and prints when a host is blocked or unblocked.
 
 Where the rules go depends on how the switch forwards packets:
 
@@ -17,6 +17,7 @@ address are dropped, so blocking the port blocks exactly one host.
 
 Only new requests are counted (ping requests, TCP SYN, all UDP). Ping and TCP
 replies are not, or the victim of a flood could be blocked for answering it.
+Short excess is allowed; sustained excess blocks only that host's port.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from threading import Event, Thread
 from time import monotonic
 
@@ -44,6 +45,7 @@ class Settings:
     packets_per_second: int = 1000
     burst: int = 100
     block_seconds: int = 60
+    sustained_seconds: int = 2
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,7 @@ class Port:
     interface: str
     ipv4: str
     ipv6: str
+    tenant: str = ""
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,7 @@ def read_settings(config: dict) -> Settings:
         packets_per_second=section.get("packets-per-second", Settings.packets_per_second),
         burst=section.get("burst", Settings.burst),
         block_seconds=section.get("block-seconds", Settings.block_seconds),
+        sustained_seconds=section.get("sustained-seconds", Settings.sustained_seconds),
     )
 
 
@@ -79,6 +83,28 @@ def build_targets(config: dict, mode: str) -> list[Target]:
     if mode not in ("static", "openflow"):
         raise ValueError(f"Unknown flood guard mode: {mode}")
     links = config.get("teras:connections", {}).get("h2s_detailed")
+    if not links:
+        connections = config.get("teras:connections", {})
+        hosts = {
+            host["name"]: (tenant, host)
+            for tenant in config.get("teras:tenants", [])
+            for host in tenant.get("hosts", [])
+        }
+        links = []
+        for index, link in enumerate(connections.get("host-to-switch", []),
+                                      start=len(connections.get("switch-to-switch", []))):
+            src, dst = link["src"], link["dst"]
+            host = src if src in hosts else dst if dst in hosts else None
+            if host is None:
+                continue
+            tenant, host_config = hosts[host]
+            switch = dst if host == src else src
+            links.append({
+                "host": host, "switch": switch, "tenant": tenant["name"],
+                "host_port": f"v{index}-{host}", "switch_port": f"v{index}-{switch}",
+                "ipv4_address": host_config["ipv4_address"],
+                "ipv6_address": host_config["ipv6_address"],
+            })
     if not links:
         raise FloodGuardError("Host links are missing. Install the flood guard after they are built.")
 
@@ -91,6 +117,7 @@ def build_targets(config: dict, mode: str) -> list[Target]:
             interface=link["switch_port"] if static else link["host_port"],
             ipv4=str(ipaddress.ip_interface(link["ipv4_address"]).ip),
             ipv6=str(ipaddress.ip_interface(link["ipv6_address"]).ip),
+            tenant=link.get("tenant", ""),
         )
         by_container.setdefault(link["switch"] if static else link["host"], []).append(port)
     family = "bridge" if mode == "static" else "netdev"
@@ -110,32 +137,44 @@ def render_ruleset(target: Target, settings: Settings) -> str:
         )
     limit = (
         f"update @rate {{ {name_match} limit rate over "
-        f"{settings.packets_per_second}/second burst {settings.burst} packets }} "
-        f"add @blocked {{ {name_match} }}"
+        f"{settings.packets_per_second}/second burst {settings.burst} packets }}"
     )
 
     counters, chains, jumps = [], [], []
     for index, port in enumerate(target.ports):
-        counters += [f"  counter requests_{index} {{ }}", f"  counter dropped_{index} {{ }}"]
+        counters += [
+            f"  counter requests_{index} {{ }}", f"  counter dropped_{index} {{ }}",
+            f"  counter excess_{index} {{ }}",
+        ]
         jumps.append(f'    {name_match} "{port.interface}" jump port_{index}')
         chains.append(
             f"""  chain count_{index} {{
     counter name requests_{index}
-    {limit} counter name dropped_{index} drop
+    {name_match} @blocked {limit}
+    {name_match} @blocked counter name dropped_{index} drop
+    {limit} jump excess_{index}
+  }}
+  chain excess_{index} {{
+    counter name excess_{index}
+    {name_match} @suspect {name_match} != @grace add @blocked {{ {name_match} }}
+    {name_match} @suspect {name_match} != @grace update @suspect {{ {name_match} timeout {settings.block_seconds + 1}s }}
+    {name_match} != @suspect update @grace {{ {name_match} }}
+    {name_match} != @blocked update @suspect {{ {name_match} }}
+    {name_match} @blocked counter name dropped_{index} drop
   }}
   chain fake_{index} {{
     counter name requests_{index}
-    {limit}
+    {limit} jump excess_{index}
     counter name dropped_{index} drop
   }}
   chain port_{index} {{
-    {name_match} @blocked counter name dropped_{index} drop
     ip saddr != {port.ipv4} goto fake_{index}
     ip6 saddr != {{ {port.ipv6}, ::, fe80::/10 }} goto fake_{index}
     icmp type echo-request goto count_{index}
     icmpv6 type echo-request goto count_{index}
     tcp flags & (syn | ack) == syn goto count_{index}
     meta l4proto udp goto count_{index}
+    {name_match} @blocked counter name dropped_{index} drop
   }}"""
         )
 
@@ -146,6 +185,12 @@ delete table {target.family} {TABLE}
 table {target.family} {TABLE} {{
   set rate {{
     type ifname; size 1024; flags dynamic,timeout; timeout 10s;
+  }}
+  set suspect {{
+    type ifname; size 1024; flags dynamic,timeout; timeout 1s;
+  }}
+  set grace {{
+    type ifname; size 1024; flags dynamic,timeout; timeout {settings.sustained_seconds}s;
   }}
   set blocked {{
     type ifname; size 1024; flags dynamic,timeout; timeout {settings.block_seconds}s;
@@ -207,6 +252,32 @@ class FloodGuard:
     _last_poll: float | None = None
     _stop: Event = field(default_factory=Event)
     _thread: Thread | None = None
+
+    def status(self) -> dict:
+        """Read live per-host state; a missing table is an explicit failure."""
+        hosts, errors = {}, {}
+        for target in self.targets:
+            try:
+                blocked, counters = parse_state(
+                    _nft(self.pids[target.container], "-j", "list", "table", target.family, TABLE)
+                )
+            except (FloodGuardError, ValueError, KeyError) as error:
+                errors[target.container] = str(error)
+                blocked, counters = set(), {}
+            for index, port in enumerate(target.ports):
+                hosts[port.host] = {
+                    "tenant": port.tenant, "switch": port.switch, "interface": port.interface,
+                    "ipv4": port.ipv4, "ipv6": port.ipv6,
+                    "available": target.container not in errors,
+                    "blocked": port.interface in blocked,
+                    "requests": counters.get(f"requests_{index}", 0),
+                    "excess": counters.get(f"excess_{index}", 0),
+                    "dropped": counters.get(f"dropped_{index}", 0),
+                }
+        return {
+            "installed": not errors, "settings": asdict(self.settings),
+            "hosts": hosts, "errors": errors,
+        }
 
     def poll(self, now: float | None = None) -> list[str]:
         """Read every table once and return a message for each change."""
@@ -281,15 +352,28 @@ def install(config: dict, client, mode: str) -> FloodGuard:
     settings = read_settings(config)
     targets = build_targets(config, mode)
     pids = {}
-    for target in targets:
-        pid = client.containers.get(target.container).attrs["State"]["Pid"]
-        if not pid:
-            raise FloodGuardError(f"{target.container} is not running")
-        _nft(pid, "-f", "-", ruleset=render_ruleset(target, settings))
-        pids[target.container] = pid
+    try:
+        for target in targets:
+            pid = client.containers.get(target.container).attrs["State"]["Pid"]
+            if not pid:
+                raise FloodGuardError(f"{target.container} is not running")
+            _nft(pid, "-f", "-", ruleset=render_ruleset(target, settings))
+            pids[target.container] = pid
+    except FloodGuardError as error:
+        if mode != "static" or pids or "Operation not supported" not in str(error):
+            raise
+        print("[!] nft bridge family unavailable; installing static flood protection on host egress instead.", flush=True)
+        targets = build_targets(config, "openflow")
+        for target in targets:
+            pid = client.containers.get(target.container).attrs["State"]["Pid"]
+            if not pid:
+                raise FloodGuardError(f"{target.container} is not running")
+            _nft(pid, "-f", "-", ruleset=render_ruleset(target, settings))
+            pids[target.container] = pid
     hosts = sum(len(target.ports) for target in targets)
     print(
         f"[+] C6 flood protection on {hosts} host(s): over {settings.packets_per_second} "
-        f"new requests/s (burst {settings.burst}) is blocked for {settings.block_seconds}s"
+        f"new requests/s (burst {settings.burst}) sustained for {settings.sustained_seconds}s "
+        f"is blocked for {settings.block_seconds}s"
     )
     return FloodGuard(targets, pids, settings)

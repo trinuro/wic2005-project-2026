@@ -21,6 +21,31 @@ def enabled():
     return bool(os.getenv("TERAS_LOG_DIR"))
 
 
+def record_canary(logs, event):
+    if logs is None:
+        return
+    fields = {key: value for key, value in event.items() if key not in ("kind", "time")}
+    fields["value"] = {"healthy": 1, "degraded": 0}.get(event.get("state"), -1)
+    logs.write("events", "canary", **fields)
+
+
+def record_canary_health(logs, snapshot):
+    if logs is None:
+        return
+    for host in snapshot.get("hosts", {}).values():
+        fields = {key: host.get(key) for key in ("host", "peer", "tenant", "state", "failures", "last_success")}
+        fields["value"] = {"healthy": 1, "degraded": 0, "checking": -1}.get(host.get("state"), -2)
+        logs.write("network", "canary_health", **fields)
+
+
+def record_canary_rollback(logs, result):
+    if logs is None:
+        return
+    fields = {key: result.get(key) for key in ("attempted", "succeeded", "cleanup", "reason", "error")}
+    fields["value"] = 1 if result.get("succeeded") else 0 if result.get("attempted") else -1
+    logs.write("events", "canary_rollback", **fields)
+
+
 class Logs:
     def __init__(self, directory):
         path = Path(directory)

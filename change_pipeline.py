@@ -367,6 +367,7 @@ def _change_order(change: Change, deleting: bool) -> tuple[int, str]:
         "host-link": 3,
         "vxlan": 4,
         "route": 5,
+        "flood-protection": 6,
     }
     rank = create_order.get(change.resource.split(":", 1)[0], 99)
     return (-rank if deleting else rank, change.resource)
@@ -385,8 +386,17 @@ def format_plan(plan: ChangePlan) -> str:
 
 def apply_plan(network: Network, plan: ChangePlan) -> ApplyResult:
     applied = []
+    aggregate_updates = {
+        change.resource
+        for change in plan.changes
+        if change.action == "update"
+        and change.resource in ("openflow-policy:current", "flood-protection:current")
+    }
     ordered_deletions = sorted(
-        (change for change in plan.changes if change.action in ("delete", "update")),
+        (
+            change for change in plan.changes
+            if change.action in ("delete", "update") and change.resource not in aggregate_updates
+        ),
         key=lambda change: _change_order(change, deleting=True),
     )
     for change in ordered_deletions:
@@ -397,12 +407,19 @@ def apply_plan(network: Network, plan: ChangePlan) -> ApplyResult:
             applied.append(change)
 
     ordered_creations = sorted(
-        (change for change in plan.changes if change.action in ("create", "update")),
+        (
+            change for change in plan.changes
+            if change.action in ("create", "update") and change.resource not in aggregate_updates
+        ),
         key=lambda change: _change_order(change, deleting=False),
     )
     for change in ordered_creations:
         network.apply_change(Change("create", change.resource, None, change.after))
         applied.append(change)
+    for change in plan.changes:
+        if change.action == "update" and change.resource in aggregate_updates:
+            network.apply_change(change)
+            applied.append(change)
     return ApplyResult(applied)
 
 

@@ -796,6 +796,153 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 14,
+      "title": "Live canary health",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "last_over_time({job=\"teras\",kind=\"canary_health\"} | json value=\"value\" | unwrap value | __error__=\"\" [45s]) by (host)",
+          "legendFormat": "{{host}}",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "values": true,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "gray"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {"text": "HEALTHY", "color": "green", "index": 0},
+                "0": {"text": "DEGRADED", "color": "red", "index": 1},
+                "-1": {"text": "CHECKING", "color": "orange", "index": 2}
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "description": "End-to-end host-to-peer probes from the live API canary. Values expire after 45 seconds without a sample."
+    },
+    {
+      "id": 15,
+      "title": "Canary alerts",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 43,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "{job=\"teras\",kind=\"canary\"} | json | line_format \"{{.host}} → {{.peer}}   {{.previous}} → {{.state}}   C6 blocked={{.guard_blocked}}   {{.error}}\"",
+          "legendFormat": "",
+          "editorMode": "code",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 16,
+      "title": "Canary rollback outcomes",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "teras-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 49,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "teras-loki"
+          },
+          "expr": "{job=\"teras\",kind=\"canary_rollback\"} | json | line_format \"attempted={{.attempted}}   succeeded={{.succeeded}}   {{.reason}} {{.error}}\"",
+          "legendFormat": "",
+          "editorMode": "code",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      }
     }
   ],
   "links": [
