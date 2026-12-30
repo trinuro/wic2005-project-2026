@@ -767,6 +767,23 @@ class YangAndRunningConfigTests(unittest.TestCase):
         network.rebuild_openflow.assert_called_once_with()
         network.reconcile_openflow.assert_not_called()
 
+    def test_openflow_desired_snapshot_tolerates_missing_runtime_host_port(self):
+        network = OpenFlowNetwork.__new__(OpenFlowNetwork)
+        network.config = self.sample_intent()
+        network.config["teras:connections"]["s2s_detailed"] = deepcopy(
+            network.config["teras:connections"]["switch-to-switch"]
+        )
+        network.config["teras:connections"]["h2s_detailed"] = [
+            {"host": "csnet-PC1", "switch": "S1", "switch_port": "v3-S1"}
+        ]
+        network._runtime_acls = []
+        network._openflow_build_started = True
+        network.switch_to_dpid = {}
+        network.controller = SimpleNamespace(container_name="teras-onos", compile_flows=Mock(side_effect=KeyError("v3-S1")))
+        policy = network.desired_snapshot().resources["openflow-policy:current"]
+        self.assertTrue(policy["_flow_ports_missing"])
+        self.assertNotIn("flow_hash", policy)
+
     def test_openflow_failed_host_setup_clears_runtime_and_surfaces_error(self):
         network = OpenFlowNetwork.__new__(OpenFlowNetwork)
         network.config = self.sample_intent()

@@ -84,8 +84,23 @@ class OpenFlowYangAclTests(unittest.TestCase):
         existing_network.remove.assert_not_called()
         client.containers.get.assert_not_called()
         client.containers.get.return_value = Mock()
+        client.containers.get.return_value.status = "running"
         with self.assertRaisesRegex(RuntimeError, "Refusing to replace"):
             controller.start()
+
+    def test_controller_waits_for_its_stopped_auto_remove_container(self):
+        client = Mock()
+        controller = ONOSController(client, underlay_cfg=sample_openflow_config()["teras:underlay"])
+        existing = Mock(status="exited", labels={"teras.mode": "openflow"})
+        client.containers.get.side_effect = [existing]
+        controller._ensure_mgmt_network = Mock()
+        controller.mgmt_network = Mock()
+        controller._wait_for_ready = Mock(return_value={"org.onosproject.openflow-base", "org.onosproject.lldpprovider"})
+        controller.activate_app = Mock()
+        controller.deactivate_app = Mock()
+        controller.set_component_config = Mock()
+        controller.start()
+        existing.wait.assert_called_once_with(condition="removed", timeout=15)
 
     def test_port_without_l4_protocol_is_rejected(self):
         cfg = read_config_tmp("config/intent.yaml")

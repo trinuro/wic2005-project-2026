@@ -64,7 +64,7 @@ Execution sequence:
 
 Notes:
 - OpenFlow C4 observes managed containers, the app-owned ONOS flow set, and runtime topology/policy. Static C4 observes containers labeled `teras.managed=true` and interfaces with `teras-managed:` aliases.
-- See [C4 Implementation](c4-implementation.md) for the workflow and [C4 evidence](evidence/c4/c4-evidence.md) for live drift-repair examples.
+- See [C4 Implementation](c4-implementation.md) for the workflow and [C4 evidence](evidence/c4-evidence.md) for live drift-repair examples.
 
 ### 3. Static Full-Mesh VXLAN Mode (`--static`)
 

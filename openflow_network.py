@@ -456,12 +456,20 @@ class OpenFlowNetwork(Network):
                 )
             }
             if self._same_topology(policy, self._runtime_policy_spec()):
-                policy["flow_hash"] = self._flow_hash(
-                    self.controller.compile_flows(
-                        self.config,
-                        self.switch_to_dpid,
+                try:
+                    policy["flow_hash"] = self._flow_hash(
+                        self.controller.compile_flows(
+                            self.config,
+                            self.switch_to_dpid,
+                        )
                     )
-                )
+                except KeyError as error:
+                    if not any(
+                        item.get("switch_port") == error.args[0]
+                        for item in self.config.get("teras:connections", {}).get("h2s_detailed", [])
+                    ):
+                        raise
+                    policy["_flow_ports_missing"] = True
         return NetworkSnapshot(resources)
 
     def observe_state(self):
@@ -500,6 +508,11 @@ class OpenFlowNetwork(Network):
                 policy["flow_hash"] = self._flow_hash(self.controller.get_app_flows())
             except (docker.errors.APIError, RuntimeError):
                 policy["_drifted"] = True
+            if any(
+                interface is None or not interface.get("up")
+                for interface in policy["host_interfaces"].values()
+            ):
+                policy["_flow_ports_missing"] = True
         resources = {"openflow-policy:current": policy}
         if self.config.get("teras:connections", {}).get("host-to-switch"):
             resources["flood-protection:current"] = self._flood_snapshot()
