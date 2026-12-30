@@ -28,18 +28,25 @@ teras_compose build teras-api
 
 ## API authentication
 
-No setup is needed. Compose mounts `config/api-accounts.yaml`, which has the
-shared test logins `admin`/`admin` and `reader`/`reader`. Once the API is
-running, log in to get a token that lasts one hour.
+Create the login file, then set your own `admin` and `reader` passwords in it.
+
+```bash
+cp config/api-accounts.yaml.example config/api-accounts.yaml
+```
+
+Compose mounts this file read-only and will not start the API without it. The
+API also refuses to start while a password is empty. The file is gitignored:
+never commit it. Once the API is running, log in to get a token that lasts one
+hour.
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8000/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"admin"}'
+  -d '{"username":"admin","password":"YOUR_ADMIN_PASSWORD"}'
 ```
 
-These passwords are public in git. Change them before any real use, then
-recreate the API container, which can tear down a running topology.
+After changing a password, recreate the API container, which can tear down a
+running topology.
 
 Tokens from `python api.py --create-tokens` still work. Their hashes stay in
 `/app/config/api-tokens.yaml` within the persistent runtime volume.

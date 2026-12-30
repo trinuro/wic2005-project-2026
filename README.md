@@ -67,21 +67,26 @@ For all flags, modes, and workflows, see [docs/cli.md](docs/cli.md).
 
 Use [`api.py`](api.py) to drive the safe C4 change pipeline (`ChangePipeline`) over HTTP for scripts and automation:
 
+First create your login file, then set your own `admin` and `reader` passwords in it:
+
+```bash
+cp config/api-accounts.yaml.example config/api-accounts.yaml
+```
+
+`config/api-accounts.yaml` is gitignored: never commit it. The API refuses to
+start while a password is empty. Then start the API:
+
 ```bash
 sudo .env/bin/python api.py --intent-file config/intent.yaml
 ```
 
-Log in with the shared test account to get a token that lasts one hour:
+Log in with your admin password to get a token that lasts one hour:
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8000/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"admin"}'
+  -d '{"username":"admin","password":"YOUR_ADMIN_PASSWORD"}'
 ```
-
-The logins (`admin`/`admin` and `reader`/`reader`) are in
-[`config/api-accounts.yaml`](config/api-accounts.yaml). They are public test
-passwords: change them before any real use.
 
 Every endpoint except `/health` and `/auth/login` needs `Authorization: Bearer <token>`. The
 `admin` token can do everything; the `reader` token can only read (GET). Every

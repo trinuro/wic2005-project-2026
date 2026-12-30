@@ -15,7 +15,13 @@ For interactive terminal usage, see the [CLI Guide (`main.py`)](cli.md).
 
 ## Starting the Server
 
-No token setup is needed: clients use [`POST /auth/login`](#post-authlogin). Run `api.py` with privileges sufficient for Docker and cross-namespace Netlink operations:
+Create the login file, then set your own `admin` and `reader` passwords in it. Clients use them with [`POST /auth/login`](#post-authlogin).
+
+```bash
+cp config/api-accounts.yaml.example config/api-accounts.yaml
+```
+
+Run `api.py` with privileges sufficient for Docker and cross-namespace Netlink operations:
 
 ```bash
 sudo .env/bin/python api.py --intent-file config/intent.yaml
@@ -65,7 +71,7 @@ Clients send the token as `Authorization: Bearer <token>`. A missing or wrong to
 
 ### Logging in
 
-`POST /auth/login` accepts the logins in [`config/api-accounts.yaml`](../config/api-accounts.yaml): `admin`/`admin` and `reader`/`reader`. The file is committed so the whole team shares them. **They are plain-text test passwords**: change them before any real use. Restart the API after editing the file.
+`POST /auth/login` accepts the logins in `config/api-accounts.yaml`. Create that file by copying [`config/api-accounts.yaml.example`](../config/api-accounts.yaml.example) and filling in the passwords; the API refuses to start while one is empty. The real file holds **plain-text passwords** and is gitignored: never commit it. Restart the API after editing the file.
 
 Login tokens last one hour and are kept only in memory, so restarting the API ends them.
 
@@ -134,7 +140,7 @@ Exchange a username and password for a token. No token needed.
 ```bash
 curl -sS -X POST http://127.0.0.1:8000/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"admin"}'
+  -d '{"username":"admin","password":"YOUR_ADMIN_PASSWORD"}'
 ```
 
 - **200 OK** (`LoginResponse`): `{"access_token": "...", "token_type": "bearer", "expires_in": 3600, "account": "admin", "role": "admin"}`

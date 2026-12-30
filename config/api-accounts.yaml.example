@@ -1,0 +1,18 @@
+# Logins for POST /auth/login. Do not commit the real file (config/api-accounts.yaml).
+#
+# Create the real file, then set your own passwords in it:
+#   cp config/api-accounts.yaml.example config/api-accounts.yaml
+#
+# The API refuses to start while a password is empty. Restart it after editing.
+#
+# To add a user, copy a block below and change the three values:
+#   alice:              <- username (must be unique)
+#     role: admin       <- admin (every endpoint) or read (GET only)
+#     password: "..."   <- keep the quotes
+accounts:
+  admin:
+    role: admin
+    password: ""
+  reader:
+    role: read
+    password: ""

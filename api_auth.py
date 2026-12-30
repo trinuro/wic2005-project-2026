@@ -8,7 +8,9 @@ Two roles exist:
 Clients send ``Authorization: Bearer <token>``. A token comes from either:
 
 - ``POST /auth/login``, using a username and password from
-  ``config/api-accounts.yaml``. It expires, and is lost when the API restarts.
+  ``config/api-accounts.yaml``, which is kept out of git (copy it from
+  ``config/api-accounts.yaml.example``). It expires, and is lost when the API
+  restarts.
 - ``python api.py --create-tokens``. Only the SHA-256 hash is stored, in a YAML
   file kept out of git (see ``config/api-tokens.yaml.example``).
 
@@ -129,7 +131,7 @@ def load_logins(path: str) -> dict[str, Login]:
         if role not in ROLES:
             raise AuthConfigError(f"Login {name!r} has role {role!r}; use one of {ROLES}")
         if not isinstance(password, str) or not password:
-            raise AuthConfigError(f"Login {name!r} needs a password in quotes")
+            raise AuthConfigError(f"Login {name!r} in {path} needs a password in quotes")
         logins[str(name)] = Login(name=str(name), role=role, password=password)
     return logins
 
@@ -142,6 +144,11 @@ def load_credentials(
     has_admin = any(login.role == "admin" for login in logins.values())
     if has_admin and not os.path.lexists(token_file):
         return {}, logins
+    if not logins and not os.path.lexists(token_file):
+        raise AuthConfigError(
+            f"Login file {login_file} not found. Copy config/api-accounts.yaml.example "
+            "to config/api-accounts.yaml and set the passwords"
+        )
     return load_accounts(token_file), logins
 
 

@@ -395,13 +395,31 @@ class StartupTests(unittest.TestCase):
                 pass
         self.factory.assert_not_called()
 
-    def test_shared_login_file_starts_the_api_without_tokens(self):
+    def test_missing_login_file_error_points_to_the_example(self):
+        app = self.make_app(str(Path(self.tempdir.name) / "missing.yaml"))
+        with self.assertRaisesRegex(AuthConfigError, "api-accounts.yaml.example"):
+            with TestClient(app):
+                pass
+
+    def test_example_login_file_needs_passwords_before_startup(self):
+        example = Path(__file__).resolve().parents[1] / "config" / "api-accounts.yaml.example"
+        text = example.read_text(encoding="utf-8")
+        login_file = Path(self.tempdir.name) / "logins.yaml"
+        login_file.write_text(text, encoding="utf-8")
+        app = self.make_app(str(Path(self.tempdir.name) / "missing.yaml"), str(login_file))
+        with self.assertRaisesRegex(AuthConfigError, "needs a password"):
+            with TestClient(app):
+                pass
+        self.factory.assert_not_called()
+
+        login_file.write_text(
+            text.replace('password: ""', 'password: "test-only"'), encoding="utf-8"
+        )
         self.factory.return_value.intent = {}
-        login_file = Path(__file__).resolve().parents[1] / "config" / "api-accounts.yaml"
         app = self.make_app(str(Path(self.tempdir.name) / "missing.yaml"), str(login_file))
         with TestClient(app) as client:
             response = client.post(
-                "/auth/login", json={"username": "admin", "password": "admin"}
+                "/auth/login", json={"username": "admin", "password": "test-only"}
             )
         self.assertEqual(response.json()["role"], "admin")
 
