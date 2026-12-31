@@ -159,7 +159,7 @@ In accordance with the project guidelines, our team used Generative AI tools to 
   - [Intent Configuration & YANG Validation](docs/intent-config.md)
 - **Architecture & Subsystems**
   - [System Design & Architecture](docs/system-design.md)
-  - [C4 Safe Change Pipeline](docs/c4-implementation.md)
+  - [C4 Safe Change Pipeline](docs/evidence/c4/c4-implementation.md)
   - [OpenFlow SDN Architecture & Flow Table Guide](docs/openflow.md)
   - [One-Page Design Overview](docs/index.html)
 - **Reference & Evidence**

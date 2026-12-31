@@ -91,7 +91,7 @@ curl -sS -H "Authorization: Bearer $ADMIN" -X DELETE "$BASE/tenants/csnet/hosts/
 
 Both add and delete were approved and verified; `csnet-PC1`, `grab-PC1`, and
 `CAM1` were healthy afterward. A real `csnet-PC3` veth deletion was also
-detected and repaired in the [C4 evidence](../c4-evidence.md).
+detected and repaired in the [C4 evidence](../c4/c4-evidence.md).
 
 ## Fixes found during verification
 

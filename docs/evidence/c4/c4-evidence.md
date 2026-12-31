@@ -113,7 +113,7 @@ bugs that were fixed:
 
 Cleanup: stopped the direct API wrapper; `docker ps -a --filter
 label=teras.managed=true` was empty, and `teras-of-mgmt` remained empty.
-See [curveball evidence](curveball/curveball-evidence.md).
+See [curveball evidence](../curveball/curveball-evidence.md).
 
 ## Earlier evidence retained for historical coverage
 

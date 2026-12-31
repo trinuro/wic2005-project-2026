@@ -227,7 +227,7 @@ When `python main.py --static` runs, `Network.build_static()` executes the follo
 
 - **Control/data-plane modes**:
   - **OpenFlow (default `main.py`)**: Uses `OpenFlowNetwork` (`openflow_network.py`) + ONOS (`openflow.py`) with OVS `br0` switches, LLDP discovery, spanning-tree ARP/NDP, shortest-path unicast forwarding, and priority-`45000` ACL drops. See [openflow.md](openflow.md).
-  - **C4 Safe Change Pipeline (`main.py --reconcile` and `api.py`)**: Uses `ChangePipeline` (`change_pipeline.py`) for dependency-ordered plan/approve/apply/verify reconciliation. See [c4-implementation.md](c4-implementation.md) and [api.md](api.md).
+  - **C4 Safe Change Pipeline (`main.py --reconcile` and `api.py`)**: Uses `ChangePipeline` (`change_pipeline.py`) for dependency-ordered plan/approve/apply/verify reconciliation. See [c4-implementation.md](evidence/c4/c4-implementation.md) and [api.md](api.md).
   - **Static VXLAN (`main.py --static`)**: One-shot VXLAN full-mesh build with C6 `nftables` ACL enforcement (`acl_enforce.py`).
   - **C5 VXLAN Auto-Repair (`monitoring.py`)**: Standalone monitor that repairs down VXLAN ports up to 2 attempts (`MAX_ATTEMPTS = 2`).
 - **Remaining scope boundaries**:

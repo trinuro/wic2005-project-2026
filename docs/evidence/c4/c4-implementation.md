@@ -7,10 +7,10 @@ verifies runtime state. It is available through `api.py` and
 
 ## Workflow
 
-1. **Validate:** [`network.py`](../network.py) reads the intent through
-   [`config_verification.py`](../config_verification.py), using the YANG model
+1. **Validate:** [`network.py`](../../../network.py) reads the intent through
+   [`config_verification.py`](../../../config_verification.py), using the YANG model
    and switch-topology checks. Invalid intent fails before network changes.
-2. **Plan:** [`change_pipeline.py`](../change_pipeline.py) compares desired
+2. **Plan:** [`change_pipeline.py`](../../../change_pipeline.py) compares desired
    state with observed runtime state. It reports `create`, `update`, or
    `delete` actions; unchanged state produces an empty plan. Dependencies
    determine operation order.
@@ -24,11 +24,11 @@ verifies runtime state. It is available through `api.py` and
 
 For a drift check, approve the initial plan, change a managed runtime resource
 by hand, then request another plan. It should propose repair; approval applies
-it and verification should match again. See [C4 evidence](evidence/c4-evidence.md).
+it and verification should match again. See [C4 evidence](c4-evidence.md).
 
 ## REST API
 
-[`api.py`](../api.py) exposes the same pipeline. The main endpoints are:
+[`api.py`](../../../api.py) exposes the same pipeline. The main endpoints are:
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -46,8 +46,8 @@ it and verification should match again. See [C4 evidence](evidence/c4-evidence.m
 Intent mutations save a new version rather than overwriting
 `config/intent.yaml`. Identical intent, ACL and host requests are idempotent.
 The API uses admin/read bearer roles and audit logging; `/health` and
-`/auth/login` are public. See the [API guide](api.md) and
-[OpenAPI snapshot](evidence/openapi.json).
+`/auth/login` are public. See the [API guide](../../api.md) and
+[OpenAPI snapshot](../openapi.json).
 
 ## Scope and references
 
@@ -55,6 +55,8 @@ The API uses admin/read bearer roles and audit logging; `/health` and
   some full-intent fields are not fully represented. Use the supported
   endpoints and inspect the plan before approval.
 - Curveball-specific C6 sustained detection, the live canary and rollback are
-  documented separately in [curveball implementation](evidence/curveball/curveball-implementation.md).
-- [C4 evidence](evidence/c4-evidence.md) records the core workflow and
-  host/ACL checks. [C4 ADR](adr/c4.md) explains the reconciliation choice.
+  documented separately in [curveball implementation](../curveball/curveball-implementation.md).
+  The canary's C4 role is also covered in the [demo](demo.md).
+- [C4 evidence](c4-evidence.md) records the core workflow and
+  host/ACL checks. [C4 ADR](../../adr/c4.md) explains the reconciliation choice.
+- [C4 demo](demo.md) includes the live canary and an approved-change failure.
