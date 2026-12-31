@@ -114,7 +114,7 @@ health and alerts. See the [curveball implementation](docs/evidence/curveball/cu
 ## WIC2005 Project Purpose
 
 ### Address used
-We used SY's matric number, thus the network prefix is 10.16.0.0/24 and fd00:2616::3/64
+We used JL's matric number, thus the network prefix is 10.16.0.0/24 and fd00:2616::3/64
 
 ### Agreement
 | Area | Agreement & Protocol |
@@ -130,7 +130,7 @@ We used SY's matric number, thus the network prefix is 10.16.0.0/24 and fd00:261
 | Person | Area in charge |
 | :--- | :--- |
 | ZJ | C1 and C2 |
-| SY | C3 and C5 |
+| JL | C3 and C5 |
 | LC | C4 |
 | KY | C6 |
 
