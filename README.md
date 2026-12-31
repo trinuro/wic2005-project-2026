@@ -116,6 +116,32 @@ health and alerts. See the [curveball implementation](docs/evidence/curveball/cu
 
 ---
 
+## WIC2005 Project Purpose
+
+### Address used
+We used SY's matric number, thus the network prefix is 10.16.0.0/24 and fd00:2616::3/64
+
+### Agreement
+| Area | Agreement & Protocol |
+| :--- | :--- |
+| **Meeting Schedule** | Held **as needed** rather than on a fixed schedule (eg when issues arise). |
+| **Primary Communication** | **WhatsApp** group chat for day-to-day updates, quick queries, and initial discussions. |
+| **Dispute Resolution (Step 1)** | Open discussion in the WhatsApp group to share perspectives and seek alignment. |
+| **Dispute Resolution (Step 2)** | Schedule a direct meeting (in-person or video call) if text discussion does not resolve the issue. |
+| **Final Resolution** | Team consensus; if tied, decide via majority vote. |
+
+### AI Use
+Level 3 (Open)
+In accordance with the project guidelines, our team used Generative AI tools to assist with development, ideation, and drafting documentation. All AI-generated outputs were critically reviewed, verified, and edited by the team. All final design, implementation, and editorial decisions remain entirely our own.
+
+| Tool | Purpose / What it did |
+| :--- | :--- |
+| **GitHub Copilot** | Assisted with code generation, syntax suggestions, and boilerplate implementation. |
+| **Google Gemini** | Used for brainstorming ideas, exploring alternative approaches, and drafting sections of the report. |
+| **Anthropic Claude** | Used for bouncing ideas, structuring arguments, and refining text during report generation. |
+
+---
+
 ## Documentation
 
 - **Interfaces**
