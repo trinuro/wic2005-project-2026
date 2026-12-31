@@ -445,4 +445,4 @@ curl -sS "${A[@]}" -X POST http://127.0.0.1:8000/plans
 curl -sS "${A[@]}" "http://127.0.0.1:8000/audit?limit=10"
 ```
 
-Recorded live output for this sequence is available in [evidence/c4-evidence.md](evidence/c4-evidence.md).
+Recorded live output for this sequence is available in [evidence/c4/c4-evidence.md](evidence/c4/c4-evidence.md).
