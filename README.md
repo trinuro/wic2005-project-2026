@@ -125,6 +125,15 @@ We used SY's matric number, thus the network prefix is 10.16.0.0/24 and fd00:261
 | **Dispute Resolution (Step 2)** | Schedule a direct meeting (in-person or video call) if text discussion does not resolve the issue. |
 | **Final Resolution** | Team consensus; if tied, decide via majority vote. |
 
+### Task Distribution
+
+| Person | Area in charge |
+| :--- | :--- |
+| ZJ | C1 and C2 |
+| SY | C3 and C5 |
+| LC | C4 |
+| KY | C6 |
+
 ### AI Use
 Level 3 (Open)
 In accordance with the project guidelines, our team used Generative AI tools to assist with development, ideation, and drafting documentation. All AI-generated outputs were critically reviewed, verified, and edited by the team. All final design, implementation, and editorial decisions remain entirely our own.
